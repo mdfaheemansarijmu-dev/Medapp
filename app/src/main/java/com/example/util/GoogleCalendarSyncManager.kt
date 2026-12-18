@@ -87,7 +87,7 @@ object GoogleCalendarSyncManager {
                     val uri = resolver.insert(CalendarContract.Events.CONTENT_URI, values)
                     if (uri != null) syncedCount++
                 } catch (e: Exception) {
-                    Log.w(TAG, "Failed syncing holiday ${holiday.name}", e)
+                    android.util.Log.w("MedPulse", "GoogleCalendarSyncManager operation failed")
                 }
             }
 
@@ -120,7 +120,7 @@ object GoogleCalendarSyncManager {
                         resolver.insert(CalendarContract.Reminders.CONTENT_URI, reminderValues)
                     }
                 } catch (e: Exception) {
-                    Log.w(TAG, "Failed syncing exam ${exam.title}", e)
+                    android.util.Log.w("MedPulse", "GoogleCalendarSyncManager operation failed")
                 }
             }
 
@@ -142,7 +142,7 @@ object GoogleCalendarSyncManager {
                         syncedCount++
                     }
                 } catch (e: Exception) {
-                    Log.w(TAG, "Failed syncing assignment ${asg.title}", e)
+                    android.util.Log.w("MedPulse", "GoogleCalendarSyncManager operation failed")
                 }
             }
 
@@ -152,7 +152,7 @@ object GoogleCalendarSyncManager {
                 syncedCount = syncedCount
             )
         } catch (e: Exception) {
-            Log.e(TAG, "Error synchronizing with Google Calendar", e)
+            android.util.Log.e("MedPulse", "GoogleCalendarSyncManager operation failed")
             return@withContext GoogleCalendarSyncResult(
                 isSuccess = false,
                 message = "Google Calendar sync error: ${e.localizedMessage ?: "Unknown error"}"
@@ -195,7 +195,7 @@ object GoogleCalendarSyncManager {
                 return fallbackId
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Failed querying calendars", e)
+            android.util.Log.e("MedPulse", "GoogleCalendarSyncManager operation failed")
         }
         return -1L
     }

@@ -59,6 +59,8 @@ class PlannerViewModel(
     private val repository: PlannerRepository
 ) : AndroidViewModel(application) {
 
+    private val sessionUid = com.example.AccountScope.uid()
+
     // App State / Navigation
     private val _currentScreen = MutableStateFlow<Screen>(Screen.Welcome)
     val currentScreen: StateFlow<Screen> = _currentScreen.asStateFlow()
@@ -323,7 +325,7 @@ class PlannerViewModel(
     fun setCustomBatchCode(code: String) {
         val clean = code.trim().lowercase().replace(Regex("[^a-z0-9_-]+"), "_").trim('_')
         _customBatchCode.value = clean
-        val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+        val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
         sharedPrefs.edit().putString("custom_batch_code", clean).apply()
         startBatchNotificationSync()
     }
@@ -474,7 +476,7 @@ class PlannerViewModel(
         if (!enabled) {
             closeTendonRobot()
         }
-        val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+        val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
         sharedPrefs.edit().putBoolean("is_tendon_enabled", enabled).apply()
     }
 
@@ -498,33 +500,20 @@ class PlannerViewModel(
     private val _selectedGeminiModel = MutableStateFlow(GeminiModelOption.DEFAULT)
     val selectedGeminiModel: StateFlow<GeminiModelOption> = _selectedGeminiModel.asStateFlow()
 
-    private val _customGeminiApiKey = MutableStateFlow("")
-    val customGeminiApiKey: StateFlow<String> = _customGeminiApiKey.asStateFlow()
 
     fun setGeminiModel(model: GeminiModelOption) {
         _selectedGeminiModel.value = model
-        val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+        val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
         sharedPrefs.edit().putString("selected_gemini_model_id", model.modelId).apply()
     }
 
-    fun setCustomGeminiApiKey(key: String) {
-        val trimmed = key.trim()
-        _customGeminiApiKey.value = trimmed
-        val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
-        sharedPrefs.edit().putString("custom_gemini_api_key", trimmed).apply()
-    }
 
     init {
         // Read stored course preference from local preferences if any
-        val sharedPrefs = application.getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+        val sharedPrefs = application.getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
         _fcmToken.value = sharedPrefs.getString("fcm_registration_token", "") ?: ""
 
-        val savedApiKey = sharedPrefs.getString("custom_gemini_api_key", "") ?: ""
-        _customGeminiApiKey.value = savedApiKey
-        GeminiParserService.customApiKeyProvider = {
-            val key = _customGeminiApiKey.value
-            if (GeminiParserService.isValidApiKey(key)) key else null
-        }
+        application.getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE).edit().remove("custom_gemini_api_key").apply()
 
         viewModelScope.launch {
             repository.deduplicateCompletedTopics()
@@ -539,7 +528,7 @@ class PlannerViewModel(
                     }
                 }
             } catch (e: Exception) {
-                Log.w("PlannerVM", "Cleanup check skipped: ${e.message}")
+                android.util.Log.w("MedPulse", "PlannerViewModel operation failed")
             }
         }
 
@@ -556,7 +545,7 @@ class PlannerViewModel(
                     _isFirebaseMessagingAvailable.value = true
                 }
             } catch (e: Throwable) {
-                Log.w("PlannerViewModel", "Firebase messaging check skipped: ${e.message}")
+                android.util.Log.w("MedPulse", "PlannerViewModel operation failed")
             }
         }
         _isDarkTheme.value = sharedPrefs.getBoolean("is_dark_theme", false)
@@ -601,7 +590,7 @@ class PlannerViewModel(
 
         // Check Firebase Authentication and local cache state
         val firebaseAuth = com.google.firebase.auth.FirebaseAuth.getInstance()
-        val currentUser = firebaseAuth.currentUser
+        val currentUser = firebaseAuth.currentUser?.takeUnless { it.isAnonymous }
         val savedCourseCode = sharedPrefs.getString("selected_course_code", null)
         val isOnboardingCompletedLocally = sharedPrefs.getBoolean("is_onboarding_completed", false)
 
@@ -684,7 +673,7 @@ class PlannerViewModel(
                         batchSyncManager.fetchAndSyncBatchNow(col, crs, admYr, btch, customCode)
                         repository.deduplicateTimetableClasses()
                     } catch (e: Exception) {
-                        Log.w("PlannerViewModel", "Auto batch sync on param change: ${e.message}")
+                        android.util.Log.w("MedPulse", "PlannerViewModel operation failed")
                     }
                 }
             }
@@ -726,7 +715,7 @@ class PlannerViewModel(
     fun selectCourse(course: MedicalCourse) {
         viewModelScope.launch {
             _selectedCourse.value = course
-            val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+            val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
             sharedPrefs.edit().putString("selected_course_code", course.name).apply()
             
             // Populates default template classes if the DB is empty
@@ -1660,7 +1649,7 @@ class PlannerViewModel(
                 tendonVoiceManager.speak(aiResponseText)
 
             } catch (e: Exception) {
-                Log.e("PlannerVM", "Error parsing input document", e)
+                android.util.Log.e("MedPulse", "PlannerViewModel operation failed")
                 val errMsg = "Sorry, I ran into an error parsing the input. Please try again."
                 _tendonLastReply.value = errMsg
                 repository.addChatMessage(
@@ -1689,21 +1678,21 @@ class PlannerViewModel(
                     result.sortedWith(compareBy({ it.day_of_week }, { it.period_number }))
                 }
             } catch (e: Exception) {
-                Log.e("PlannerVM", "Failed to parse document with Gemini", e)
+                android.util.Log.e("MedPulse", "PlannerViewModel operation failed")
                 repository.getDefaultParsedTimetableForCourse(course.code)
             }
         }
     }
 
     fun completeOnboarding(course: MedicalCourse) {
-        val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+        val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
         sharedPrefs.edit()
             .putBoolean("is_onboarding_completed", true)
             .putBoolean("is_profile_completed", true)
             .putString("selected_course_code", course.name)
             .apply()
 
-        val onboardingPrefs = getApplication<Application>().getSharedPreferences("medpulse_onboarding_draft", Application.MODE_PRIVATE)
+        val onboardingPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("medpulse_onboarding_draft", sessionUid), Application.MODE_PRIVATE)
         onboardingPrefs.edit().clear().apply()
 
         selectCourse(course)
@@ -1726,18 +1715,18 @@ class PlannerViewModel(
             try {
                 batchSyncManager.fetchAndSyncBatchNow(col, crs, admYr, btch, customCode)
             } catch (e: Exception) {
-                Log.w("PlannerViewModel", "Initial batch sync failed: ${e.message}")
+                android.util.Log.w("MedPulse", "PlannerViewModel operation failed")
             }
         }
     }
 
     fun isOnboardingCompleted(): Boolean {
-        val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+        val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
         return sharedPrefs.getBoolean("is_onboarding_completed", false) && sharedPrefs.getString("selected_course_code", null) != null
     }
 
     fun setOnboardingCompleted(completed: Boolean) {
-        val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+        val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
         sharedPrefs.edit().putBoolean("is_onboarding_completed", completed).apply()
     }
 
@@ -2256,7 +2245,7 @@ class PlannerViewModel(
                         type = notification.type
                     )
                 } catch (e: Exception) {
-                    Log.e("PlannerViewModel", "Failed to push system notification: ${e.localizedMessage}")
+                    android.util.Log.e("MedPulse", "PlannerViewModel operation failed")
                 }
             }
         }
@@ -2457,7 +2446,7 @@ class PlannerViewModel(
 
     fun setDarkTheme(enabled: Boolean) {
         _isDarkTheme.value = enabled
-        val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+        val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
         sharedPrefs.edit().putBoolean("is_dark_theme", enabled).apply()
     }
 
@@ -2466,7 +2455,7 @@ class PlannerViewModel(
         _studentDpUrl.value = dpUrl
         _studentDpPreset.value = dpPreset
 
-        val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+        val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
         sharedPrefs.edit()
             .putString("student_name", name)
             .putString("student_dp_url", dpUrl)
@@ -2476,7 +2465,7 @@ class PlannerViewModel(
 
     fun setGuestMode() {
         _loginMode.value = LoginMode.GUEST
-        val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+        val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
         sharedPrefs.edit()
             .putString("login_mode", LoginMode.GUEST.name)
             .apply()
@@ -2502,7 +2491,7 @@ class PlannerViewModel(
         _authError.value = null
         _authLoadingMessage.value = "Restoring your academic profile..."
         viewModelScope.launch {
-            val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+            val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
             val fallbackName = sharedPrefs.getString("student_name", "") ?: currentUser.displayName ?: ""
             val fallbackPhoto = sharedPrefs.getString("student_dp_url", "") ?: currentUser.photoUrl?.toString() ?: ""
             checkAndRouteAuthenticatedUser(
@@ -2530,16 +2519,16 @@ class PlannerViewModel(
         onError: (String) -> Unit = {}
     ) {
         val uid = firebaseUser.uid
+        if (uid != sessionUid) return // MainActivity opens the new account database.
         val email = firebaseUser.email ?: ""
         val db = com.google.firebase.firestore.FirebaseFirestore.getInstance()
 
-        Log.d("PlannerViewModel", "Checking Firestore profile for authenticated user: $uid ($email)")
 
         // 0. Check local Room database first for existing profile
         val localProfile = try {
             repository.getUserProfileOnce(uid)
         } catch (e: Exception) {
-            Log.w("PlannerViewModel", "Could not check local profile: ${e.message}")
+            android.util.Log.w("MedPulse", "PlannerViewModel operation failed")
             null
         }
 
@@ -2551,7 +2540,7 @@ class PlannerViewModel(
             }
         } catch (e: Exception) {
             firestoreException = e
-            Log.w("PlannerViewModel", "Could not fetch users/$uid root document: ${e.message}")
+            android.util.Log.w("MedPulse", "PlannerViewModel operation failed")
             null
         }
 
@@ -2561,7 +2550,7 @@ class PlannerViewModel(
             }
         } catch (e: Exception) {
             if (firestoreException == null) firestoreException = e
-            Log.w("PlannerViewModel", "Could not fetch users/$uid/profile/info: ${e.message}")
+            android.util.Log.w("MedPulse", "PlannerViewModel operation failed")
             null
         }
 
@@ -2594,10 +2583,9 @@ class PlannerViewModel(
             (localProfile != null && localProfile.course.isNotBlank() && localProfile.fullName.isNotBlank()) ||
             (isOnboardingComplete && rawCourse != null)
 
-        val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+        val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
 
         if (hasCompleteProfile && rawCourse != null) {
-            Log.i("PlannerViewModel", "Returning user detected for UID $uid ($studentFullName, course: $rawCourse)")
             
             val college = (rootData["college"] as? String)?.trim()?.ifBlank { null }
                 ?: (subData["college"] as? String)?.trim()?.ifBlank { null }
@@ -2661,7 +2649,7 @@ class PlannerViewModel(
             try {
                 repository.saveUserProfile(updatedProfile)
             } catch (e: Exception) {
-                Log.w("PlannerViewModel", "Failed to cache user profile locally: ${e.message}")
+                android.util.Log.w("MedPulse", "PlannerViewModel operation failed")
             }
 
             withContext(Dispatchers.Main) {
@@ -2711,7 +2699,7 @@ class PlannerViewModel(
                         try {
                             batchSyncManager.fetchAndSyncBatchNow(col, crs, admYr, btch, customCode)
                         } catch (e: Exception) {
-                            Log.w("PlannerViewModel", "Post-login batch sync: ${e.message}")
+                            android.util.Log.w("MedPulse", "PlannerViewModel operation failed")
                         }
                     }
 
@@ -2739,7 +2727,7 @@ class PlannerViewModel(
             }
         } else if (firestoreException != null && rootDoc == null && localProfile == null) {
             // Firestore read failed and we have no local cache. DO NOT assume user is new!
-            Log.e("PlannerViewModel", "Firestore error and no local cache for UID $uid: ${firestoreException.message}")
+            android.util.Log.e("MedPulse", "PlannerViewModel operation failed")
             withContext(Dispatchers.Main) {
                 _isAuthenticating.value = false
                 val errorMsg = when {
@@ -2755,7 +2743,6 @@ class PlannerViewModel(
             }
         } else {
             // Verified new user or incomplete profile:
-            Log.i("PlannerViewModel", "New user detected (no complete profile in Firestore or Room for UID $uid)")
             
             withContext(Dispatchers.Main) {
                 val prefillName = studentFullName ?: fallbackName.ifBlank { firebaseUser.displayName ?: "" }
@@ -2842,7 +2829,7 @@ class PlannerViewModel(
                     }
                 )
             } catch (e: Exception) {
-                Log.e("PlannerViewModel", "Firebase Google Sign-In failed: ${e.message}", e)
+                android.util.Log.e("MedPulse", "PlannerViewModel operation failed")
                 _isAuthenticating.value = false
                 val friendlyError = when {
                     e.message?.contains("network", ignoreCase = true) == true -> "Network connection error. Please check your internet connection."
@@ -2887,7 +2874,7 @@ class PlannerViewModel(
                     }
                 )
             } catch (e: Exception) {
-                Log.e("PlannerViewModel", "Email sign in failed: ${e.message}", e)
+                android.util.Log.e("MedPulse", "PlannerViewModel operation failed")
                 _isAuthenticating.value = false
                 val err = e.localizedMessage ?: "Sign-in failed. Please verify credentials."
                 _authError.value = err
@@ -2904,12 +2891,16 @@ class PlannerViewModel(
             .addOnCompleteListener { task ->
                 if (task.isSuccessful) {
                     val user = task.result?.user
+                    if (user?.uid != sessionUid) {
+                        user?.updateProfile(com.google.firebase.auth.UserProfileChangeRequest.Builder().setDisplayName(name).build())
+                        return@addOnCompleteListener
+                    }
                     if (user != null) {
                         val profileUpdates = com.google.firebase.auth.UserProfileChangeRequest.Builder()
                             .setDisplayName(name)
                             .build()
                         user.updateProfile(profileUpdates).addOnCompleteListener { profileTask ->
-                            val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+                            val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
                             
                             _loginMode.value = LoginMode.FIREBASE
                             _studentName.value = name
@@ -2958,7 +2949,8 @@ class PlannerViewModel(
             .addOnCompleteListener { task ->
                 if (task.isSuccessful) {
                     val user = task.result?.user
-                    val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+                    if (user?.uid != sessionUid) return@addOnCompleteListener
+                    val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
                     val finalName = name.trim().ifBlank { user?.displayName ?: "Mobile Student" }
                     val emailVal = "phone:${phoneNumber.trim().replace(" ", "")}"
                     
@@ -3071,7 +3063,14 @@ class PlannerViewModel(
         _isAuthenticating.value = false
     }
 
+    fun stopSession() {
+        syncJob?.cancel()
+        batchSyncManager.close()
+        repository.stopCloudSync()
+    }
+
     fun signOut() {
+        stopSession()
         _authState.value = AuthState.UNAUTHENTICATED
         _loginMode.value = LoginMode.UNDECIDED
         _studentName.value = ""
@@ -3086,7 +3085,7 @@ class PlannerViewModel(
         _isProfileCompleted.value = false
         _currentScreen.value = Screen.Welcome
  
-        val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+        val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
         sharedPrefs.edit()
             .putString("login_mode", LoginMode.UNDECIDED.name)
             .putString("student_name", "")
@@ -3103,13 +3102,13 @@ class PlannerViewModel(
             .putBoolean("is_onboarding_completed", false)
             .apply()
 
-        val onboardingDraftPrefs = getApplication<Application>().getSharedPreferences("medpulse_onboarding_draft", Application.MODE_PRIVATE)
+        val onboardingDraftPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("medpulse_onboarding_draft", sessionUid), Application.MODE_PRIVATE)
         onboardingDraftPrefs.edit().clear().apply()
  
         try {
             com.google.firebase.auth.FirebaseAuth.getInstance().signOut()
         } catch (e: Exception) {
-            Log.e("PlannerViewModel", "Error signing out from Firebase: ${e.message}", e)
+            android.util.Log.e("MedPulse", "PlannerViewModel operation failed")
         }
 
         try {
@@ -3119,23 +3118,9 @@ class PlannerViewModel(
             val googleSignInClient = com.google.android.gms.auth.api.signin.GoogleSignIn.getClient(getApplication<Application>(), gso)
             googleSignInClient.signOut()
         } catch (e: Exception) {
-            Log.e("PlannerViewModel", "Error signing out from Google: ${e.message}", e)
+            android.util.Log.e("MedPulse", "PlannerViewModel operation failed")
         }
  
-        viewModelScope.launch {
-            try {
-                repository.clearAllAttendance()
-            } catch (e: Exception) {
-                Log.w("PlannerViewModel", "Error clearing attendance on sign out: ${e.message}")
-            }
-            addNotificationWithDuplicateCheck(
-                InAppNotification(
-                    title = "Signed Out",
-                    message = "Your account was successfully signed out. All local offline academic planner data was safely preserved.",
-                    type = "alert"
-                )
-            )
-        }
     }
 
     fun saveUserProfile(
@@ -3148,7 +3133,8 @@ class PlannerViewModel(
         admissionYear: Int = 2024,
         currentYear: String = year
     ) {
-        val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: "local_user"
+        if (sessionUid != com.example.AccountScope.uid()) return
+        val uid = sessionUid ?: "local_user"
         val effectiveCurrentYear = if (currentYear.isNotBlank()) currentYear else year
         val profile = UserProfile(
             uid = uid,
@@ -3167,7 +3153,7 @@ class PlannerViewModel(
             repository.saveUserProfile(profile)
 
             // Save to SharedPreferences
-            val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+            val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
             sharedPrefs.edit()
                 .putString("student_name", name)
                 .putString("student_college", college)
@@ -3197,7 +3183,7 @@ class PlannerViewModel(
             try {
                 batchSyncManager.fetchAndSyncBatchNow(college, courseCodeVal, admissionYear, batch, _customBatchCode.value)
             } catch (e: Exception) {
-                Log.w("PlannerViewModel", "saveUserProfile batch sync: ${e.message}")
+                android.util.Log.w("MedPulse", "PlannerViewModel operation failed")
             }
 
             // Sync with Firebase Firestore
@@ -3245,7 +3231,7 @@ class PlannerViewModel(
                     syncDataToFirebase()
                 }
             } catch (e: Exception) {
-                Log.e("PlannerViewModel", "Failed to sync profile to Firestore: ${e.message}", e)
+                android.util.Log.e("MedPulse", "PlannerViewModel operation failed")
             }
             checkAndNotifyTomorrowHoliday()
             startBatchNotificationSync()
@@ -3254,7 +3240,7 @@ class PlannerViewModel(
 
     fun setStudentCollege(collegeName: String) {
         _studentCollege.value = collegeName
-        val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+        val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
         sharedPrefs.edit().putString("student_college", collegeName).apply()
         checkAndNotifyTomorrowHoliday()
     }
@@ -3351,6 +3337,7 @@ class PlannerViewModel(
     private var syncJob: kotlinx.coroutines.Job? = null
 
     fun syncDataToFirebase() {
+        if (sessionUid == null || sessionUid != com.example.AccountScope.uid()) return
         val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
         val db = com.google.firebase.firestore.FirebaseFirestore.getInstance()
         
@@ -3359,7 +3346,7 @@ class PlannerViewModel(
             kotlinx.coroutines.delay(350) // Debounce rapid sync requests
             try {
                 val emailVal = _studentEmail.value.ifBlank { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.email ?: "" }
-                val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+                val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
                 val base64Pic = sharedPrefs.getString("student_dp_base64", "") ?: ""
                 val photoToSync = if (_studentDpUrl.value.startsWith("http")) {
                     _studentDpUrl.value
@@ -3417,54 +3404,15 @@ class PlannerViewModel(
                     .set(settings)
 
                 // 3. Batch write collections atomically and efficiently
-                val batchWriter = db.batch()
-                val userRef = db.collection("users").document(uid)
-
-                timetable.value.take(60).forEach { classItem ->
-                    batchWriter.set(userRef.collection("timetable_classes").document(classItem.firestoreId), classItem)
-                }
-                val allAtt = allAttendanceRecords.value
-                val initialBatchAtt = allAtt.take(250)
-                initialBatchAtt.forEach { rec ->
-                    batchWriter.set(userRef.collection("attendance_records").document(rec.firestoreId), rec)
-                }
-                completedSyllabusTopics.value.take(150).forEach { topic ->
-                    batchWriter.set(userRef.collection("completed_syllabus_topics").document(topic.firestoreId), topic)
-                }
-                assignments.value.take(60).forEach { asg ->
-                    batchWriter.set(userRef.collection("assignments").document(asg.firestoreId), asg)
-                }
-                assessments.value.take(60).forEach { ass ->
-                    batchWriter.set(userRef.collection("assessments").document(ass.firestoreId), ass)
-                }
-                studyTasks.value.take(40).forEach { task ->
-                    batchWriter.set(userRef.collection("study_tasks").document(task.firestoreId), task)
-                }
-                exams.value.take(30).forEach { ex ->
-                    batchWriter.set(userRef.collection("exams").document(ex.firestoreId), ex)
-                }
-                plannerTasks.value.take(40).forEach { task ->
-                    batchWriter.set(userRef.collection("planner_tasks").document(task.firestoreId), task)
-                }
-
-                batchWriter.commit().await()
-                if (allAtt.size > 250) {
-                    allAtt.drop(250).chunked(400).forEach { chunk ->
-                        val extraBatch = db.batch()
-                        chunk.forEach { rec ->
-                            extraBatch.set(userRef.collection("attendance_records").document(rec.firestoreId), rec)
-                        }
-                        extraBatch.commit().await()
-                    }
-                }
-                Log.d("FirestoreSync", "All user data successfully backed up via WriteBatch for UID: $uid")
+                repository.writeAcademicBackup(db, uid)
             } catch (e: Exception) {
-                Log.e("FirestoreSync", "Failed to backup user data to Firestore: ${e.message}", e)
+                android.util.Log.e("MedPulse", "PlannerViewModel operation failed")
             }
         }
     }
 
     suspend fun restoreDataFromFirebaseInternal(uid: String, fallbackEmail: String): Boolean {
+        if (uid != sessionUid || uid != com.example.AccountScope.uid()) return false
         val db = com.google.firebase.firestore.FirebaseFirestore.getInstance()
         var profileFound = false
         try {
@@ -3535,7 +3483,7 @@ class PlannerViewModel(
                             file.writeBytes(decodedBytes)
                             val localUri = "file://" + file.absolutePath
                             _studentDpUrl.value = localUri
-                            val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+                            val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
                             sharedPrefs.edit().putString("student_dp_url", localUri).putString("student_dp_base64", photoUrl).apply()
                         } catch (e: Exception) {
                             _studentDpUrl.value = photoUrl
@@ -3560,7 +3508,7 @@ class PlannerViewModel(
                 val hasCompletedProfile = _studentName.value.isNotBlank() && (_selectedCourse.value != null || courseCode.isNotBlank())
                 _isProfileCompleted.value = hasCompletedProfile
 
-                val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+                val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
                 sharedPrefs.edit()
                     .putString("student_name", _studentName.value)
                     .putString("student_email", _studentEmail.value)
@@ -3602,7 +3550,7 @@ class PlannerViewModel(
                     }
                 }
             } catch (e: Exception) {
-                Log.w("FirestoreSync", "Error restoring timetable: ${e.message}")
+                android.util.Log.w("MedPulse", "PlannerViewModel operation failed")
             }
 
             // 3. Restore Attendance Records (Class attended with date, time, subject, status)
@@ -3630,7 +3578,7 @@ class PlannerViewModel(
                     }
                 }
             } catch (e: Exception) {
-                Log.w("FirestoreSync", "Error restoring attendance: ${e.message}")
+                android.util.Log.w("MedPulse", "PlannerViewModel operation failed")
             }
 
             // 4. Restore Completed Syllabus Topics (Chapters completed with date, faculty, notes)
@@ -3668,7 +3616,7 @@ class PlannerViewModel(
                 }
                 repository.deduplicateCompletedTopics()
             } catch (e: Exception) {
-                Log.w("FirestoreSync", "Error restoring completed topics: ${e.message}")
+                android.util.Log.w("MedPulse", "PlannerViewModel operation failed")
             }
 
             // 5. Restore Assignments (Written with date & status)
@@ -3699,7 +3647,7 @@ class PlannerViewModel(
                 }
                 repository.deduplicateAssignments()
             } catch (e: Exception) {
-                Log.w("FirestoreSync", "Error restoring assignments: ${e.message}")
+                android.util.Log.w("MedPulse", "PlannerViewModel operation failed")
             }
 
             // 6. Restore Assessments (Written with date, type, syllabus)
@@ -3730,7 +3678,7 @@ class PlannerViewModel(
                 }
                 repository.deduplicateAssessments()
             } catch (e: Exception) {
-                Log.w("FirestoreSync", "Error restoring assessments: ${e.message}")
+                android.util.Log.w("MedPulse", "PlannerViewModel operation failed")
             }
 
             // 7. Restore Daily Revisions & Study Tasks
@@ -3789,12 +3737,12 @@ class PlannerViewModel(
                     batchSyncManager.fetchAndSyncBatchNow(col, crs, admYr, btch, customCode)
                 }
             } catch (e: Exception) {
-                Log.w("FirestoreSync", "Error restoring batch records during profile restore: ${e.message}")
+                android.util.Log.w("MedPulse", "PlannerViewModel operation failed")
             }
 
             return profileFound
         } catch (e: Exception) {
-            Log.e("FirestoreSync", "Restore internal failed: ${e.message}", e)
+            android.util.Log.e("MedPulse", "PlannerViewModel operation failed")
             return false
         }
     }
@@ -3818,7 +3766,7 @@ class PlannerViewModel(
     fun setAttendanceTarget(target: Int) {
         val validated = target.coerceIn(1, 100)
         _attendanceTarget.value = validated
-        val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+        val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
         sharedPrefs.edit().putInt("attendance_target_percentage", validated).apply()
     }
 
@@ -4035,7 +3983,7 @@ class PlannerViewModel(
                     )
                 )
             } catch (e: Exception) {
-                Log.e("PlannerViewModel", "Error generating class revision: ${e.message}", e)
+                android.util.Log.e("MedPulse", "PlannerViewModel operation failed")
             } finally {
                 _isGeneratingRevision.value = false
             }
@@ -4091,7 +4039,7 @@ class PlannerViewModel(
                     _studentDpUrl.value = localPath
                 }
 
-                val sharedPrefs = context.getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+                val sharedPrefs = context.getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
                 sharedPrefs.edit()
                     .putString("student_dp_url", localPath)
                     .putString("student_dp_base64", base64Data)
@@ -4099,7 +4047,7 @@ class PlannerViewModel(
 
                 syncDataToFirebase()
             } catch (e: Exception) {
-                Log.e("PlannerViewModel", "Error saving profile picture from uri: ${e.message}", e)
+                android.util.Log.e("MedPulse", "PlannerViewModel operation failed")
             }
         }
     }
@@ -4149,21 +4097,21 @@ class PlannerViewModel(
                     _studentDpPreset.value = ""
                 }
 
-                val sharedPrefs = context.getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+                val sharedPrefs = context.getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
                 sharedPrefs.edit()
                     .putString("student_dp_url", localPath)
                     .putString("student_dp_preset", "")
                     .putString("student_dp_base64", base64Data)
                     .apply()
             } catch (e: Exception) {
-                Log.e("PlannerViewModel", "Error saving profile picture from bitmap: ${e.message}", e)
+                android.util.Log.e("MedPulse", "PlannerViewModel operation failed")
             }
         }
     }
 
     fun setNotificationsEnabled(enabled: Boolean) {
         _areNotificationsEnabled.value = enabled
-        val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+        val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
         sharedPrefs.edit().putBoolean("are_notifications_enabled", enabled).apply()
         
         viewModelScope.launch {
@@ -4221,7 +4169,7 @@ class PlannerViewModel(
                 repository.clearTimetable(course.code)
             }
             // Clear preferences
-            val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+            val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
             sharedPrefs.edit().clear().apply()
             
             _selectedCourse.value = null
@@ -4249,7 +4197,7 @@ class PlannerViewModel(
                     _isUpdateDialogDismissed.value = false
                 } else {
                     // Check if the user previously dismissed this exact version
-                    val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+                    val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
                     val dismissedVersion = sharedPrefs.getString("dismissed_update_version", "") ?: ""
                     if (dismissedVersion == result.config.latestVersion) {
                         _isUpdateDialogDismissed.value = true
@@ -4271,7 +4219,7 @@ class PlannerViewModel(
         // Store dismissed version to avoid repeatedly showing it
         val config = _cachedUpdateConfig.value
         if (config != null) {
-            val sharedPrefs = getApplication<Application>().getSharedPreferences("med_planner_prefs", Application.MODE_PRIVATE)
+            val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
             sharedPrefs.edit().putString("dismissed_update_version", config.latestVersion).apply()
         }
     }
@@ -4407,7 +4355,7 @@ class PlannerViewModel(
                         isDownloading = false
                     }
                 } catch (e: Exception) {
-                    Log.w("PlannerViewModel", "Error monitoring download: ${e.message}")
+                    android.util.Log.w("MedPulse", "PlannerViewModel operation failed")
                     isDownloading = false
                 }
 
@@ -4511,7 +4459,7 @@ class PlannerViewModel(
 
     override fun onCleared() {
         super.onCleared()
-        batchSyncManager.stopListening()
+        stopSession()
         tendonVoiceManager.shutdown()
     }
 

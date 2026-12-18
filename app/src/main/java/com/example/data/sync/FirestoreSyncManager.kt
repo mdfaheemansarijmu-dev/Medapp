@@ -27,9 +27,11 @@ class FirestoreSyncManager(private val plannerDao: PlannerDao) {
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
-    private var activeUid: String? = null
+    private val ownerUid = com.example.AccountScope.uid()
+    @Volatile private var activeUid: String? = null
 
     fun startSync(uid: String) {
+        if (uid != ownerUid || uid != com.example.AccountScope.uid()) return
         if (activeUid == uid) return
         stopSync()
         activeUid = uid
@@ -44,7 +46,7 @@ class FirestoreSyncManager(private val plannerDao: PlannerDao) {
                 // 2. Register real-time listeners for all 8 collections
                 setupRealtimeListeners(uid)
             } catch (e: Exception) {
-                Log.e("FirestoreSyncManager", "Error starting sync", e)
+                android.util.Log.e("MedPulse", "FirestoreSyncManager operation failed")
                 _lastError.value = e.localizedMessage ?: "Sync startup error"
             }
         }
@@ -60,6 +62,7 @@ class FirestoreSyncManager(private val plannerDao: PlannerDao) {
     }
 
     suspend fun forceResync(uid: String) {
+        if (uid != ownerUid || uid != com.example.AccountScope.uid()) return
         _lastError.value = null
         try {
             stopSync()
@@ -67,7 +70,7 @@ class FirestoreSyncManager(private val plannerDao: PlannerDao) {
             startSync(uid)
         } catch (e: Exception) {
             _lastError.value = e.localizedMessage ?: "Resync failed"
-            Log.e("FirestoreSyncManager", "Error forcing resync", e)
+            android.util.Log.e("MedPulse", "FirestoreSyncManager operation failed")
         }
     }
 
@@ -83,13 +86,14 @@ class FirestoreSyncManager(private val plannerDao: PlannerDao) {
             plannerDao.getAllAttendanceRecordsOnce().forEach { pushAttendanceRecordInternal(uid, it) }
             plannerDao.getAllCompletedTopicsOnce().forEach { pushCompletedTopicInternal(uid, it) }
         } catch (e: Exception) {
-            Log.e("FirestoreSyncManager", "Error in bulk push", e)
+            android.util.Log.e("MedPulse", "FirestoreSyncManager operation failed")
             _lastError.value = e.localizedMessage
         }
     }
 
     private fun setupRealtimeListeners(uid: String) {
         synchronized(listeners) {
+            if (activeUid != uid) return
             // 1. Timetable Classes
             val timetableListener = db.collection("users").document(uid).collection("timetable_classes")
                 .addSnapshotListener { snapshots, e ->
@@ -374,12 +378,12 @@ class FirestoreSyncManager(private val plannerDao: PlannerDao) {
     }
 
     suspend fun pushTimetableClass(item: TimetableClass) {
-        val uid = activeUid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val uid = activeUid ?: return
         scope.launch {
             try {
                 pushTimetableClassInternal(uid, item)
             } catch (e: Exception) {
-                Log.e("FirestoreSyncManager", "Error pushing timetable class", e)
+                android.util.Log.e("MedPulse", "FirestoreSyncManager operation failed")
             }
         }
     }
@@ -399,12 +403,12 @@ class FirestoreSyncManager(private val plannerDao: PlannerDao) {
     }
 
     suspend fun pushAssignment(item: Assignment) {
-        val uid = activeUid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val uid = activeUid ?: return
         scope.launch {
             try {
                 pushAssignmentInternal(uid, item)
             } catch (e: Exception) {
-                Log.e("FirestoreSyncManager", "Error pushing assignment", e)
+                android.util.Log.e("MedPulse", "FirestoreSyncManager operation failed")
             }
         }
     }
@@ -423,12 +427,12 @@ class FirestoreSyncManager(private val plannerDao: PlannerDao) {
     }
 
     suspend fun pushAssessment(item: Assessment) {
-        val uid = activeUid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val uid = activeUid ?: return
         scope.launch {
             try {
                 pushAssessmentInternal(uid, item)
             } catch (e: Exception) {
-                Log.e("FirestoreSyncManager", "Error pushing assessment", e)
+                android.util.Log.e("MedPulse", "FirestoreSyncManager operation failed")
             }
         }
     }
@@ -446,12 +450,12 @@ class FirestoreSyncManager(private val plannerDao: PlannerDao) {
     }
 
     suspend fun pushStudyTask(item: StudyTask) {
-        val uid = activeUid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val uid = activeUid ?: return
         scope.launch {
             try {
                 pushStudyTaskInternal(uid, item)
             } catch (e: Exception) {
-                Log.e("FirestoreSyncManager", "Error pushing study task", e)
+                android.util.Log.e("MedPulse", "FirestoreSyncManager operation failed")
             }
         }
     }
@@ -470,12 +474,12 @@ class FirestoreSyncManager(private val plannerDao: PlannerDao) {
     }
 
     suspend fun pushExam(item: Exam) {
-        val uid = activeUid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val uid = activeUid ?: return
         scope.launch {
             try {
                 pushExamInternal(uid, item)
             } catch (e: Exception) {
-                Log.e("FirestoreSyncManager", "Error pushing exam", e)
+                android.util.Log.e("MedPulse", "FirestoreSyncManager operation failed")
             }
         }
     }
@@ -494,12 +498,12 @@ class FirestoreSyncManager(private val plannerDao: PlannerDao) {
     }
 
     suspend fun pushPlannerTask(item: PlannerTask) {
-        val uid = activeUid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val uid = activeUid ?: return
         scope.launch {
             try {
                 pushPlannerTaskInternal(uid, item)
             } catch (e: Exception) {
-                Log.e("FirestoreSyncManager", "Error pushing planner task", e)
+                android.util.Log.e("MedPulse", "FirestoreSyncManager operation failed")
             }
         }
     }
@@ -515,12 +519,12 @@ class FirestoreSyncManager(private val plannerDao: PlannerDao) {
     }
 
     suspend fun pushScheduleOverride(item: ScheduleOverride) {
-        val uid = activeUid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val uid = activeUid ?: return
         scope.launch {
             try {
                 pushScheduleOverrideInternal(uid, item)
             } catch (e: Exception) {
-                Log.e("FirestoreSyncManager", "Error pushing schedule override", e)
+                android.util.Log.e("MedPulse", "FirestoreSyncManager operation failed")
             }
         }
     }
@@ -542,12 +546,12 @@ class FirestoreSyncManager(private val plannerDao: PlannerDao) {
     }
 
     suspend fun pushAttendanceRecord(item: AttendanceRecord) {
-        val uid = activeUid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val uid = activeUid ?: return
         scope.launch {
             try {
                 pushAttendanceRecordInternal(uid, item)
             } catch (e: Exception) {
-                Log.e("FirestoreSyncManager", "Error pushing attendance record", e)
+                android.util.Log.e("MedPulse", "FirestoreSyncManager operation failed")
             }
         }
     }
@@ -568,93 +572,93 @@ class FirestoreSyncManager(private val plannerDao: PlannerDao) {
     }
 
     fun deleteTimetableClass(firestoreId: String) {
-        val uid = activeUid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val uid = activeUid ?: return
         scope.launch {
             try {
                 db.collection("users").document(uid).collection("timetable_classes").document(firestoreId).delete().await()
             } catch (e: Exception) {
-                Log.e("FirestoreSyncManager", "Error deleting timetable class", e)
+                android.util.Log.e("MedPulse", "FirestoreSyncManager operation failed")
             }
         }
     }
     fun deleteAssignment(firestoreId: String) {
-        val uid = activeUid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val uid = activeUid ?: return
         scope.launch {
             try {
                 db.collection("users").document(uid).collection("assignments").document(firestoreId).delete().await()
             } catch (e: Exception) {
-                Log.e("FirestoreSyncManager", "Error deleting assignment", e)
+                android.util.Log.e("MedPulse", "FirestoreSyncManager operation failed")
             }
         }
     }
     fun deleteAssessment(firestoreId: String) {
-        val uid = activeUid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val uid = activeUid ?: return
         scope.launch {
             try {
                 db.collection("users").document(uid).collection("assessments").document(firestoreId).delete().await()
             } catch (e: Exception) {
-                Log.e("FirestoreSyncManager", "Error deleting assessment", e)
+                android.util.Log.e("MedPulse", "FirestoreSyncManager operation failed")
             }
         }
     }
     fun deleteStudyTask(firestoreId: String) {
-        val uid = activeUid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val uid = activeUid ?: return
         scope.launch {
             try {
                 db.collection("users").document(uid).collection("study_tasks").document(firestoreId).delete().await()
             } catch (e: Exception) {
-                Log.e("FirestoreSyncManager", "Error deleting study task", e)
+                android.util.Log.e("MedPulse", "FirestoreSyncManager operation failed")
             }
         }
     }
     fun deleteExam(firestoreId: String) {
-        val uid = activeUid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val uid = activeUid ?: return
         scope.launch {
             try {
                 db.collection("users").document(uid).collection("exams").document(firestoreId).delete().await()
             } catch (e: Exception) {
-                Log.e("FirestoreSyncManager", "Error deleting exam", e)
+                android.util.Log.e("MedPulse", "FirestoreSyncManager operation failed")
             }
         }
     }
     fun deletePlannerTask(firestoreId: String) {
-        val uid = activeUid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val uid = activeUid ?: return
         scope.launch {
             try {
                 db.collection("users").document(uid).collection("planner_tasks").document(firestoreId).delete().await()
             } catch (e: Exception) {
-                Log.e("FirestoreSyncManager", "Error deleting planner task", e)
+                android.util.Log.e("MedPulse", "FirestoreSyncManager operation failed")
             }
         }
     }
     fun deleteScheduleOverride(firestoreId: String) {
-        val uid = activeUid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val uid = activeUid ?: return
         scope.launch {
             try {
                 db.collection("users").document(uid).collection("schedule_overrides").document(firestoreId).delete().await()
             } catch (e: Exception) {
-                Log.e("FirestoreSyncManager", "Error deleting override", e)
+                android.util.Log.e("MedPulse", "FirestoreSyncManager operation failed")
             }
         }
     }
     fun deleteAttendanceRecord(firestoreId: String) {
-        val uid = activeUid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val uid = activeUid ?: return
         scope.launch {
             try {
                 db.collection("users").document(uid).collection("attendance_records").document(firestoreId).delete().await()
             } catch (e: Exception) {
-                Log.e("FirestoreSyncManager", "Error deleting attendance", e)
+                android.util.Log.e("MedPulse", "FirestoreSyncManager operation failed")
             }
         }
     }
 
     suspend fun pushCompletedTopic(item: CompletedSyllabusTopic) {
-        val uid = activeUid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val uid = activeUid ?: return
         scope.launch {
             try {
                 pushCompletedTopicInternal(uid, item)
             } catch (e: Exception) {
-                Log.e("FirestoreSyncManager", "Error pushing completed topic", e)
+                android.util.Log.e("MedPulse", "FirestoreSyncManager operation failed")
             }
         }
     }
@@ -672,12 +676,12 @@ class FirestoreSyncManager(private val plannerDao: PlannerDao) {
     }
 
     fun deleteCompletedTopic(firestoreId: String) {
-        val uid = activeUid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val uid = activeUid ?: return
         scope.launch {
             try {
                 db.collection("users").document(uid).collection("completed_syllabus_topics").document(firestoreId).delete().await()
             } catch (e: Exception) {
-                Log.e("FirestoreSyncManager", "Error deleting completed topic", e)
+                android.util.Log.e("MedPulse", "FirestoreSyncManager operation failed")
             }
         }
     }

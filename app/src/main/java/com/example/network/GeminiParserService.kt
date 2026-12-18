@@ -18,7 +18,7 @@ import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import retrofit2.http.Body
 import retrofit2.http.POST
-import retrofit2.http.Query
+import kotlinx.coroutines.tasks.await
 import java.util.concurrent.TimeUnit
 import java.util.Locale
 import kotlin.coroutines.resume
@@ -75,13 +75,13 @@ interface GeminiApiService {
     @POST("v1beta/models/{model}:generateContent")
     suspend fun generateContent(
         @retrofit2.http.Path("model") model: String,
-        @Query("key") apiKey: String,
+        @retrofit2.http.Header("Authorization") authorization: String,
         @Body request: GeminiRequest
     ): GeminiResponse
 }
 
 object RetrofitClient {
-    private const val BASE_URL = "https://generativelanguage.googleapis.com/"
+    private val BASE_URL = BuildConfig.AI_PROXY_URL
 
     private val moshi: Moshi = Moshi.Builder()
         .addLast(KotlinJsonAdapterFactory())
@@ -91,11 +91,8 @@ object RetrofitClient {
         .connectTimeout(60, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
-        .addInterceptor { chain ->
-            val request = chain.request()
-            Log.d("RetrofitClient", "Request: ${request.url}")
-            chain.proceed(request)
-        }
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     val service: GeminiApiService by lazy {
@@ -125,31 +122,17 @@ data class LocalOcrResult(
 )
 
 class GeminiParserService {
-    companion object {
-        var customApiKeyProvider: (() -> String?)? = null
-
-        fun isValidApiKey(key: String?): Boolean {
-            if (key.isNullOrBlank()) return false
-            val trimmed = key.trim()
-            if (trimmed.equals("MY_GEMINI_API_KEY", ignoreCase = true)) return false
-            if (trimmed.equals("your_gemini_api_key_here", ignoreCase = true)) return false
-            if (trimmed.startsWith("your_", ignoreCase = true)) return false
-            if (trimmed.contains("placeholder", ignoreCase = true)) return false
-            if (trimmed.length < 15) return false
-            return true
+    private suspend fun authorization(): String {
+        if (BuildConfig.AI_PROXY_URL.isEmpty()) return ""
+        val user = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser ?: return ""
+        if (user.isAnonymous) return ""
+        return try {
+            user.getIdToken(false).await().token?.let { "Bearer $it" }.orEmpty()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            ""
         }
-    }
-
-    private fun getActiveApiKey(): String {
-        val custom = customApiKeyProvider?.invoke()
-        if (isValidApiKey(custom)) {
-            return custom!!.trim()
-        }
-        val buildKey = BuildConfig.GEMINI_API_KEY
-        if (isValidApiKey(buildKey)) {
-            return buildKey.trim()
-        }
-        return ""
     }
 
     private suspend fun recognizeTextFromBitmap(bitmap: android.graphics.Bitmap): LocalOcrResult = suspendCancellableCoroutine { continuation ->
@@ -202,22 +185,18 @@ class GeminiParserService {
         var ocrResult = LocalOcrResult("", "")
         if (hasImage && imageBytes != null) {
             try {
-                Log.d("GeminiParser", "Preprocessing image (rotating and enhancing contrast)...")
                 val enhancedBitmap = BitmapUtils.rotateAndEnhanceImage(imageBytes)
                 
-                Log.d("GeminiParser", "Running local high-precision ML Kit OCR...")
                 ocrResult = recognizeTextFromBitmap(enhancedBitmap)
-                Log.d("GeminiParser", "OCR Clean Text:\n${ocrResult.cleanText}")
                 
                 processedImageBytes = BitmapUtils.bitmapToByteArray(enhancedBitmap)
             } catch (e: Exception) {
-                Log.e("GeminiParser", "Error rotating/enhancing or doing OCR: ${e.message}", e)
+                android.util.Log.e("MedPulse", "GeminiParserService operation failed")
             }
         }
 
-        val activeKey = getActiveApiKey()
-        if (activeKey.isEmpty()) {
-            Log.d("GeminiParser", "No valid cloud Gemini API key detected. Using high-precision local ML Kit intelligent timetable engine.")
+        val authHeader = authorization()
+        if (authHeader.isEmpty()) {
             val localRes = getLocalFallbackResponse(inputPrompt, hasImage, mimeType, ocrResult, currentScheduleContext)
             return@withContext sanitizeResponse(localRes, inputPrompt)
         }
@@ -333,31 +312,28 @@ class GeminiParserService {
         var jsonText: String? = null
         val targetModel = modelOption.modelId
         try {
-            Log.d("GeminiParser", "Calling Gemini directly via $targetModel (${modelOption.displayName})...")
-            val response = RetrofitClient.service.generateContent(targetModel, activeKey, request)
+            val response = RetrofitClient.service.generateContent(targetModel, authHeader, request)
             jsonText = response.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text
         } catch (e: Exception) {
-            Log.e("GeminiParser", "$targetModel call failed: ${e.message}. Trying backup model...", e)
+            android.util.Log.e("MedPulse", "GeminiParserService operation failed")
             val fallbackModel = if (targetModel != GeminiModelOption.FLASH_35.modelId) {
                 GeminiModelOption.FLASH_35.modelId
             } else {
                 GeminiModelOption.FLASH_LITE.modelId
             }
             try {
-                Log.d("GeminiParser", "Calling fallback model $fallbackModel...")
-                val response = RetrofitClient.service.generateContent(fallbackModel, activeKey, request)
+                val response = RetrofitClient.service.generateContent(fallbackModel, authHeader, request)
                 jsonText = response.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text
             } catch (e2: Exception) {
-                Log.e("GeminiParser", "$fallbackModel call failed: ${e2.message}", e2)
+                android.util.Log.e("MedPulse", "GeminiParserService operation failed")
             }
         }
 
         val rawResponse = if (jsonText != null) {
-            Log.d("GeminiParser", "Raw response: $jsonText")
             val adapter = RetrofitClient.moshiParser.adapter(UnifiedParserResponse::class.java)
             adapter.fromJson(jsonText) ?: getLocalFallbackResponse(inputPrompt, hasImage, mimeType, ocrResult, currentScheduleContext)
         } else {
-            Log.e("GeminiParser", "Direct API pathway failed or returned empty content")
+            android.util.Log.e("MedPulse", "GeminiParserService operation failed")
             getLocalFallbackResponse(inputPrompt, hasImage, mimeType, ocrResult, currentScheduleContext)
         }
         return@withContext sanitizeResponse(rawResponse, inputPrompt)
@@ -1279,8 +1255,8 @@ class GeminiParserService {
         periodNumber: Int = 0,
         classTime: String = ""
     ): DailySubjectRevision = withContext(Dispatchers.IO) {
-        val activeKey = getActiveApiKey()
-        if (activeKey.isEmpty()) {
+        val authHeader = authorization()
+        if (authHeader.isEmpty()) {
             // Local fallback
             return@withContext DailySubjectRevision(
                 dateString = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date()),
@@ -1332,16 +1308,15 @@ class GeminiParserService {
         try {
             val targetModel = modelOption.modelId
             val response = try {
-                Log.d("GeminiParser", "generateDailyClassRevision calling $targetModel (${modelOption.displayName})...")
-                RetrofitClient.service.generateContent(targetModel, activeKey, request)
+                RetrofitClient.service.generateContent(targetModel, authHeader, request)
             } catch (e: Exception) {
                 val fallbackModel = if (targetModel != "gemini-2.5-flash") {
                     "gemini-2.5-flash"
                 } else {
                     GeminiModelOption.FLASH_35.modelId
                 }
-                Log.e("GeminiParser", "$targetModel revision failed: ${e.message}. Calling fallback $fallbackModel...", e)
-                RetrofitClient.service.generateContent(fallbackModel, activeKey, request)
+                android.util.Log.e("MedPulse", "GeminiParserService operation failed")
+                RetrofitClient.service.generateContent(fallbackModel, authHeader, request)
             }
             val jsonText = response.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text
             if (jsonText != null) {
@@ -1366,7 +1341,7 @@ class GeminiParserService {
                 }
             }
         } catch (e: Exception) {
-            Log.e("GeminiParser", "Failed to generate class revision: ${e.message}", e)
+            android.util.Log.e("MedPulse", "GeminiParserService operation failed")
         }
 
         // Fallback

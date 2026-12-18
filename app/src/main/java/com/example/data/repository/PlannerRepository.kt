@@ -3,6 +3,7 @@ package com.example.data.repository
 import com.example.data.local.PlannerDao
 import com.example.data.model.*
 import com.example.data.sync.FirestoreSyncManager
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -27,6 +28,28 @@ class PlannerRepository(private val plannerDao: PlannerDao) {
 
     suspend fun forceResyncCloud(uid: String) {
         syncManager.forceResync(uid)
+    }
+
+    // Read Room directly. UI flows can be filtered or inactive during a backup.
+    suspend fun writeAcademicBackup(db: com.google.firebase.firestore.FirebaseFirestore, uid: String) {
+        val user = db.collection("users").document(uid)
+        suspend fun <T : Any> write(name: String, rows: List<T>, id: (T) -> String) {
+            for (chunk in rows.chunked(400)) {
+                check(com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid == uid)
+                val batch = db.batch()
+                chunk.forEach { row -> batch.set(user.collection(name).document(id(row)), row) }
+                batch.commit().await()
+            }
+        }
+        write("timetable_classes", plannerDao.getAllTimetableClassesOnce()) { it.firestoreId }
+        write("attendance_records", plannerDao.getAllAttendanceRecordsOnce()) { it.firestoreId }
+        write("completed_syllabus_topics", plannerDao.getAllCompletedTopicsOnce()) { it.firestoreId }
+        write("assignments", plannerDao.getAllAssignmentsOnce()) { it.firestoreId }
+        write("assessments", plannerDao.getAllAssessmentsOnce()) { it.firestoreId }
+        write("study_tasks", plannerDao.getAllStudyTasksOnce()) { it.firestoreId }
+        write("exams", plannerDao.getAllExamsOnce()) { it.firestoreId }
+        write("planner_tasks", plannerDao.getAllPlannerTasksOnce()) { it.firestoreId }
+        write("schedule_overrides", plannerDao.getAllScheduleOverridesOnce()) { it.firestoreId }
     }
 
     // Timetable API
@@ -779,7 +802,6 @@ class PlannerRepository(private val plannerDao: PlannerDao) {
             plannerDao.deleteCompletedTopicById(id)
         }
         if (toDeleteIds.isNotEmpty()) {
-            android.util.Log.d("PlannerRepository", "Cleaned up ${toDeleteIds.size} duplicate completed chapters")
         }
     }
 
@@ -884,7 +906,6 @@ class PlannerRepository(private val plannerDao: PlannerDao) {
             plannerDao.deleteClassById(id)
         }
         if (toDeleteIds.isNotEmpty()) {
-            android.util.Log.d("PlannerRepository", "Cleaned up ${toDeleteIds.size} duplicate timetable classes")
         }
     }
 

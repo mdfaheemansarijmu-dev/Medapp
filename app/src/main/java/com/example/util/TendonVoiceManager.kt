@@ -83,11 +83,11 @@ class TendonVoiceManager(private val context: Context) {
                         speak(queued)
                     }
                 } else {
-                    Log.w("TendonVoice", "TTS Initialization failed with status: $status")
+                    android.util.Log.w("MedPulse", "TendonVoiceManager operation failed")
                 }
             }
         } catch (e: Exception) {
-            Log.e("TendonVoice", "Error initializing TTS", e)
+            android.util.Log.e("MedPulse", "TendonVoiceManager operation failed")
         }
     }
 
@@ -149,7 +149,7 @@ class TendonVoiceManager(private val context: Context) {
                 _statusText.value = "Tendon is speaking..."
                 tts?.speak(speechText, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
             } catch (e: Exception) {
-                Log.e("TendonVoice", "Error speaking TTS", e)
+                android.util.Log.e("MedPulse", "TendonVoiceManager operation failed")
                 _isSpeaking.value = false
             }
         }
@@ -162,7 +162,7 @@ class TendonVoiceManager(private val context: Context) {
                     tts?.stop()
                 }
             } catch (e: Exception) {
-                Log.e("TendonVoice", "Error stopping TTS", e)
+                android.util.Log.e("MedPulse", "TendonVoiceManager operation failed")
             } finally {
                 _isSpeaking.value = false
                 if (!_isListening.value) {
@@ -221,7 +221,7 @@ class TendonVoiceManager(private val context: Context) {
                                 onResult(partial)
                                 return
                             }
-                            Log.w("TendonVoice", "SpeechRecognizer error code: $error")
+                            android.util.Log.w("MedPulse", "TendonVoiceManager operation failed")
                             if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ||
                                 error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
                                 error == SpeechRecognizer.ERROR_CLIENT
@@ -269,7 +269,7 @@ class TendonVoiceManager(private val context: Context) {
 
                 speechRecognizer?.startListening(intent)
             } catch (e: Exception) {
-                Log.e("TendonVoice", "Failed to start SpeechRecognizer, falling back to Intent", e)
+                android.util.Log.e("MedPulse", "TendonVoiceManager operation failed")
                 _isListening.value = false
                 onFallbackRequired()
             }
@@ -281,7 +281,7 @@ class TendonVoiceManager(private val context: Context) {
             try {
                 speechRecognizer?.stopListening()
             } catch (e: Exception) {
-                Log.e("TendonVoice", "Error stopping listener", e)
+                android.util.Log.e("MedPulse", "TendonVoiceManager operation failed")
             } finally {
                 _isListening.value = false
                 _statusText.value = "Tap Mic to Talk to Tendon"
@@ -298,7 +298,7 @@ class TendonVoiceManager(private val context: Context) {
                 tts?.shutdown()
                 tts = null
             } catch (e: Exception) {
-                Log.e("TendonVoice", "Error shutting down TendonVoiceManager", e)
+                android.util.Log.e("MedPulse", "TendonVoiceManager operation failed")
             }
         }
     }

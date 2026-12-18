@@ -19,6 +19,8 @@ class NotificationReceiver : BroadcastReceiver() {
     private val TAG = "NotificationReceiver"
 
     override fun onReceive(context: Context, intent: Intent) {
+        val owner = com.example.AccountScope.database()
+        if (intent.getStringExtra("storageOwner") != owner) return
         val action = intent.action
         val id = intent.getIntExtra("id", 0)
         val itemId = intent.getStringExtra("item_id") ?: ""
@@ -30,7 +32,6 @@ class NotificationReceiver : BroadcastReceiver() {
 
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-        Log.d(TAG, "Notification received action: $action, ID: $id, ItemID: $itemId, Type: $type")
 
         when (action) {
             "com.example.ACTION_MARK_COMPLETED" -> {
@@ -44,10 +45,9 @@ class NotificationReceiver : BroadcastReceiver() {
                             val db = Room.databaseBuilder(
                                 context.applicationContext,
                                 PlannerDatabase::class.java,
-                                "acuity_planner_db"
+                                owner
                             )
                             .addMigrations(PlannerDatabase.MIGRATION_9_10)
-                            .fallbackToDestructiveMigration()
                             .build()
 
                             when {
@@ -55,26 +55,23 @@ class NotificationReceiver : BroadcastReceiver() {
                                     val idVal = itemId.substringAfter("asg_").toIntOrNull()
                                     if (idVal != null) {
                                         db.plannerDao().updateAssignmentStatus(idVal, "Completed")
-                                        Log.d(TAG, "Successfully marked assignment $idVal as Completed in background")
                                     }
                                 }
                                 itemId.startsWith("asm_") -> {
                                     val idVal = itemId.substringAfter("asm_").toIntOrNull()
                                     if (idVal != null) {
                                         db.plannerDao().updateAssessmentStatus(idVal, "Completed")
-                                        Log.d(TAG, "Successfully marked assessment $idVal as Completed in background")
                                     }
                                 }
                                 itemId.startsWith("study_") -> {
                                     val idVal = itemId.substringAfter("study_").toIntOrNull()
                                     if (idVal != null) {
                                         db.plannerDao().updateStudyTaskProgress(idVal, 100)
-                                        Log.d(TAG, "Successfully marked study task $idVal as 100% completed in background")
                                     }
                                 }
                             }
                         } catch (e: Exception) {
-                            Log.e(TAG, "Failed to update item status from background notification action", e)
+                            android.util.Log.e("MedPulse", "NotificationReceiver operation failed")
                         }
                     }
                 }
@@ -89,6 +86,7 @@ class NotificationReceiver : BroadcastReceiver() {
                 val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
                 val nextIntent = Intent(context, NotificationReceiver::class.java).apply {
+            putExtra("storageOwner", com.example.AccountScope.database())
                     putExtra("title", "$title (Snoozed)")
                     putExtra("message", message)
                     putExtra("id", id)
@@ -117,10 +115,9 @@ class NotificationReceiver : BroadcastReceiver() {
                     } else {
                         alarmManager.setExact(AlarmManager.RTC_WAKEUP, snoozeTime, pendingIntent)
                     }
-                    Log.d(TAG, "Scheduled snooze alarm successfully for ID: $id at $snoozeTime")
                 } catch (e: SecurityException) {
                     alarmManager.set(AlarmManager.RTC_WAKEUP, snoozeTime, pendingIntent)
-                    Log.e(TAG, "Exact alarm permission missing. Fell back to standard alarm for snooze.", e)
+                    android.util.Log.e("MedPulse", "NotificationReceiver operation failed")
                 }
             }
 
