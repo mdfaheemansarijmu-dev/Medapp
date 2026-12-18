@@ -93,7 +93,9 @@ object AcademicDateParser {
         var hasExplicitTime = false
 
         // 1. Try to extract explicit Time first
-        val parsedTime = extractTime(lower)
+        // Mask numeric dates before looking for a clock time. Keep dotted time ranges.
+        val clockText = lower.replace(Regex("""\b(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{1,2}/\d{1,2})\b"""), " ")
+        val parsedTime = extractTime(clockText)
         if (parsedTime != null) {
             cal.set(Calendar.HOUR_OF_DAY, parsedTime.first)
             cal.set(Calendar.MINUTE, parsedTime.second)
@@ -112,7 +114,11 @@ object AcademicDateParser {
             hasExplicitDate = true
         } else {
             val dmyMatch = Pattern.compile("\\b(\\d{1,2})[-/.](\\d{1,2})(?:[-/.](\\d{2,4}))?\\b").matcher(cleanText)
-            if (dmyMatch.find()) {
+            while (dmyMatch.find()) {
+                val monthNumber = dmyMatch.group(2)?.toIntOrNull() ?: continue
+                if (monthNumber !in 1..12) continue
+                if (dmyMatch.group().contains('.') && dmyMatch.group(3) == null &&
+                    Regex("""(?i)^\s*(?:[ap]\.?m\.?|to\b|[-–])""").containsMatchIn(cleanText.substring(dmyMatch.end()))) continue
                 val d = dmyMatch.group(1)?.toIntOrNull() ?: cal.get(Calendar.DAY_OF_MONTH)
                 val m = (dmyMatch.group(2)?.toIntOrNull() ?: (cal.get(Calendar.MONTH) + 1)) - 1
                 var y = dmyMatch.group(3)?.toIntOrNull() ?: cal.get(Calendar.YEAR)
@@ -121,6 +127,7 @@ object AcademicDateParser {
                 cal.set(Calendar.MONTH, m)
                 cal.set(Calendar.DAY_OF_MONTH, d)
                 hasExplicitDate = true
+                break
             }
         }
 
@@ -212,7 +219,7 @@ object AcademicDateParser {
             val minute = mStr?.toIntOrNull() ?: 0
 
             // Avoid treating days like "24" or years like "2026" as an hour if no am/pm or colon
-            if (amPm == null && mStr == null && hour > 12) {
+            if (amPm == null && mStr == null) {
                 continue
             }
 

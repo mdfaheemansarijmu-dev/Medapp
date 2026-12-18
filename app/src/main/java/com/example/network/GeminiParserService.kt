@@ -399,7 +399,7 @@ class GeminiParserService {
         val hasNoticeKeywords = combinedText.contains("assignment") ||
                 combinedText.contains("submission") ||
                 combinedText.contains("record book") ||
-                combinedText.contains("internal assessment") ||
+                combinedText.contains("assessment") ||
                 combinedText.contains("viva") ||
                 combinedText.contains("cancelled") ||
                 combinedText.contains("room change") ||
@@ -556,7 +556,7 @@ class GeminiParserService {
 
             // High-Precision Date & Time extraction using AcademicDateParser
             val parsedDate = AcademicDateParser.parse(clean)
-            val dueDate = if (parsedDate.hasExplicitDate) {
+            val normalizedDate = if (parsedDate.hasExplicitDate) {
                 if (parsedDate.hasExplicitTime) "${parsedDate.dateString} ${parsedDate.timeString}"
                 else "${parsedDate.dateString} 09:30 AM"
             } else if (parsedDate.hasExplicitTime) {
@@ -564,6 +564,10 @@ class GeminiParserService {
             } else {
                 "Upcoming"
             }
+
+            val dueDate = if (parsedDate.hasExplicitDate) {
+                normalizedDate + " (" + parsedDate.readableDate.substringBefore(',') + ")"
+            } else normalizedDate
 
             if (detectedOverride && overrideDate == null && parsedDate.hasExplicitDate) {
                 overrideDate = parsedDate.dateString

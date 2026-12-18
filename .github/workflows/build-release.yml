@@ -16,7 +16,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
       - run: bash gradlew testDebugUnitTest lintRelease assembleDebug --no-daemon --continue
+      - name: Summarize failed checks
+        if: failure()
+        run: |
+          grep -E 'Error: ' app/build/reports/lint-results-release.txt | cut -c1-260 | head -80 || true
+          grep -h '<failure ' app/build/test-results/testDebugUnitTest/*.xml | cut -c1-200 | head -25 || true
   firebase:
     runs-on: ubuntu-latest
     steps:

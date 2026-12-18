@@ -12,6 +12,16 @@ import org.robolectric.RobolectricTestRunner
 class WhatsAppParserTest {
 
     @Test
+    fun numericDatesDoNotReplaceClockTimes() {
+        val parsed = com.example.util.AcademicDateParser.parse("2026-11-02 02:15 PM")
+        assertEquals("2026-11-02", parsed.dateString)
+        assertEquals("02:15 PM", parsed.timeString)
+        val range = com.example.util.AcademicDateParser.parse("Tuesday 2.30 to 3.30")
+        assertTrue(range.readableDate.startsWith("Tuesday"))
+        assertTrue(range.timeString.startsWith("02:30"))
+    }
+
+    @Test
     fun testWhatsAppNoticeParsing() = runBlocking {
         val parser = GeminiParserService()
         val whatsappMessage = """
