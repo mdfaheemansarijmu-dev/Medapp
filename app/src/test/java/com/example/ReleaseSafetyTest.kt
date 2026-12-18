@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.utils.DownloadManagerHelper
+import com.example.data.sync.FirestoreSyncManager
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -11,6 +12,17 @@ class ReleaseSafetyTest {
         assertNotEquals(a, AccountScope.storage("db", "student/b"))
         assertNotEquals(a, AccountScope.storage("db", null))
         assertFalse(a.contains("/"))
+    }
+
+    @Test fun bothFirestoreBooleanFormatsRestore() {
+        for (key in listOf("isPresent","present")) {
+            val record = FirestoreSyncManager.mapToAttendanceRecord(mapOf(key to true), "record", 9)
+            assertTrue(record.isPresent)
+            assertEquals(9, record.id)
+            assertEquals("record", record.firestoreId)
+        }
+        val task = FirestoreSyncManager.mapToPlannerTask(mapOf("completed" to true), "task", null)
+        assertTrue(task.isCompleted)
     }
 
     @Test fun onlyOfficialAssetsAreAccepted() {

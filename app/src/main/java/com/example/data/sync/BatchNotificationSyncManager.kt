@@ -304,7 +304,9 @@ class BatchNotificationSyncManager(
                 .document(key)
                 .collection("notices")
                 .limit(50)
-                .addSnapshotListener { snapshots, error ->
+                .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshots, error ->
+                    if (ownerUid != com.example.AccountScope.uid() || currentBatchKey != key) return@addSnapshotListener
+                    if (snapshots?.metadata?.isFromCache == true || snapshots?.metadata?.hasPendingWrites() == true) return@addSnapshotListener
                     if (error != null) {
                         android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
                         isNoticesConnected = false
@@ -338,7 +340,9 @@ class BatchNotificationSyncManager(
                 .document(key)
                 .collection("assignments")
                 .limit(100)
-                .addSnapshotListener { snapshots, error ->
+                .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshots, error ->
+                    if (ownerUid != com.example.AccountScope.uid() || currentBatchKey != key) return@addSnapshotListener
+                    if (snapshots?.metadata?.isFromCache == true || snapshots?.metadata?.hasPendingWrites() == true) return@addSnapshotListener
                     if (error != null) {
                         android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
                         isAssignmentsConnected = false
@@ -460,7 +464,9 @@ class BatchNotificationSyncManager(
                 .document(key)
                 .collection("assessments")
                 .limit(100)
-                .addSnapshotListener { snapshots, error ->
+                .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshots, error ->
+                    if (ownerUid != com.example.AccountScope.uid() || currentBatchKey != key) return@addSnapshotListener
+                    if (snapshots?.metadata?.isFromCache == true || snapshots?.metadata?.hasPendingWrites() == true) return@addSnapshotListener
                     if (error != null) {
                         android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
                         isAssessmentsConnected = false
@@ -581,7 +587,9 @@ class BatchNotificationSyncManager(
                 .document(key)
                 .collection("completed_chapters")
                 .limit(150)
-                .addSnapshotListener { snapshots, error ->
+                .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshots, error ->
+                    if (ownerUid != com.example.AccountScope.uid() || currentBatchKey != key) return@addSnapshotListener
+                    if (snapshots?.metadata?.isFromCache == true || snapshots?.metadata?.hasPendingWrites() == true) return@addSnapshotListener
                     if (error != null) {
                         android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
                         isCompletedTopicsConnected = false
@@ -686,7 +694,9 @@ class BatchNotificationSyncManager(
                 .document(key)
                 .collection("timetable")
                 .limit(150)
-                .addSnapshotListener { snapshots, error ->
+                .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshots, error ->
+                    if (ownerUid != com.example.AccountScope.uid() || currentBatchKey != key) return@addSnapshotListener
+                    if (snapshots?.metadata?.isFromCache == true || snapshots?.metadata?.hasPendingWrites() == true) return@addSnapshotListener
                     if (error != null) {
                         android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
                         isTimetableConnected = false
@@ -1314,7 +1324,7 @@ class BatchNotificationSyncManager(
 
             // Delete previous timetable classes for this batch to ensure old/orphan periods from past routines do not linger
             try {
-                val oldSnap = timetableCol.get().await()
+                val oldSnap = timetableCol.get(com.google.firebase.firestore.Source.SERVER).await()
                 if (!oldSnap.isEmpty) {
                     val deleteBatch = db.batch()
                     for (doc in oldSnap.documents) {
@@ -1425,7 +1435,7 @@ class BatchNotificationSyncManager(
             val key = computeBatchKey(college, course, admissionYear, batch, customBatchCode)
             val sTrim = subject.trim()
             val tTrim = topicTitle.trim()
-            val snap = db.collection("shared_batches").document(key).collection("completed_chapters").limit(150).get().await()
+            val snap = db.collection("shared_batches").document(key).collection("completed_chapters").limit(150).get(com.google.firebase.firestore.Source.SERVER).await()
             val topics = snap.documents.mapNotNull { parseBatchCompletedTopic(it) }
             topics.firstOrNull {
                 com.example.util.ChapterSimilarityHelper.isSameOrSimilarSubject(it.subject, sTrim) &&
@@ -1580,7 +1590,7 @@ class BatchNotificationSyncManager(
 
         // Test Notices Read
         try {
-            val res = db.collection("shared_batches").document(key).collection("notices").limit(1).get().await()
+            val res = db.collection("shared_batches").document(key).collection("notices").limit(1).get(com.google.firebase.firestore.Source.SERVER).await()
             noticesOk = true
             noticesMsg = "Accessible (${res.size()} notices)"
         } catch (e: Exception) {
@@ -1590,7 +1600,7 @@ class BatchNotificationSyncManager(
 
         // Test Assignments Read
         try {
-            val res = db.collection("shared_batches").document(key).collection("assignments").limit(1).get().await()
+            val res = db.collection("shared_batches").document(key).collection("assignments").limit(1).get(com.google.firebase.firestore.Source.SERVER).await()
             assignmentsOk = true
             assignmentsMsg = "Accessible (${res.size()} assignments)"
         } catch (e: Exception) {
@@ -1600,7 +1610,7 @@ class BatchNotificationSyncManager(
 
         // Test Assessments Read
         try {
-            val res = db.collection("shared_batches").document(key).collection("assessments").limit(1).get().await()
+            val res = db.collection("shared_batches").document(key).collection("assessments").limit(1).get(com.google.firebase.firestore.Source.SERVER).await()
             assessmentsOk = true
             assessmentsMsg = "Accessible (${res.size()} assessments)"
         } catch (e: Exception) {
@@ -1648,7 +1658,7 @@ class BatchNotificationSyncManager(
                 .document(key)
                 .collection("assignments")
                 .limit(250)
-                .get()
+                .get(com.google.firebase.firestore.Source.SERVER)
                 .await()
 
             val parsedAsgs = asgSnapshots.documents.mapNotNull { parseBatchAssignment(it) }
@@ -1681,7 +1691,7 @@ class BatchNotificationSyncManager(
                 .document(key)
                 .collection("assessments")
                 .limit(250)
-                .get()
+                .get(com.google.firebase.firestore.Source.SERVER)
                 .await()
 
             val parsedAsms = asmSnapshots.documents.mapNotNull { parseBatchAssessment(it) }
@@ -1713,7 +1723,7 @@ class BatchNotificationSyncManager(
                 .document(key)
                 .collection("completed_chapters")
                 .limit(250)
-                .get()
+                .get(com.google.firebase.firestore.Source.SERVER)
                 .await()
 
             val parsedTopics = topicSnapshots.documents.mapNotNull { parseBatchCompletedTopic(it) }
@@ -1746,7 +1756,7 @@ class BatchNotificationSyncManager(
                 .document(key)
                 .collection("timetable")
                 .limit(100)
-                .get()
+                .get(com.google.firebase.firestore.Source.SERVER)
                 .await()
 
             val batchClasses = timetableSnapshots.documents.mapNotNull { parseBatchTimetableClass(it) }
@@ -1793,7 +1803,7 @@ class BatchNotificationSyncManager(
                 .document(key)
                 .collection("notices")
                 .limit(50)
-                .get()
+                .get(com.google.firebase.firestore.Source.SERVER)
                 .await()
 
             val notices = noticeSnapshots.documents.mapNotNull { doc -> parseNotice(doc) }.sortedByDescending { it.timestamp }

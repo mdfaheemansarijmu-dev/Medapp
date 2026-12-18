@@ -38,6 +38,7 @@ import com.example.network.GitHubUpdateClient
 import com.example.utils.DownloadManagerHelper
 import android.app.DownloadManager
 import com.squareup.moshi.Types
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.*
@@ -3336,15 +3337,29 @@ class PlannerViewModel(
 
     private var syncJob: kotlinx.coroutines.Job? = null
 
+    private val backupLock = kotlinx.coroutines.sync.Mutex()
+
     fun syncDataToFirebase() {
         if (sessionUid == null || sessionUid != com.example.AccountScope.uid()) return
-        val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
-        val db = com.google.firebase.firestore.FirebaseFirestore.getInstance()
-        
         syncJob?.cancel()
-        syncJob = viewModelScope.launch(Dispatchers.IO) {
-            kotlinx.coroutines.delay(350) // Debounce rapid sync requests
+        syncJob = viewModelScope.launch {
+            delay(350)
             try {
+                backupNow()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Log.w("MedPulse", "Automatic backup incomplete")
+            }
+        }
+    }
+
+    suspend fun backupNow() = withContext(Dispatchers.IO) {
+        val uid = requireNotNull(sessionUid)
+        val db = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+        withTimeout(120_000L) {
+            backupLock.withLock {
+                check(com.example.AccountScope.uid() == uid)
                 val emailVal = _studentEmail.value.ifBlank { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.email ?: "" }
                 val sharedPrefs = getApplication<Application>().getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs", sessionUid), Application.MODE_PRIVATE)
                 val base64Pic = sharedPrefs.getString("student_dp_base64", "") ?: ""
@@ -3375,7 +3390,7 @@ class PlannerViewModel(
                 )
                 // Set on users/{uid} root document with merge
                 db.collection("users").document(uid)
-                    .set(profileMap, com.google.firebase.firestore.SetOptions.merge())
+                    .set(profileMap, com.google.firebase.firestore.SetOptions.merge()).await()
 
                 // Also set in subcollection for compatibility
                 val profile = UserProfile(
@@ -3390,7 +3405,7 @@ class PlannerViewModel(
                     batch = _studentBatch.value
                 )
                 db.collection("users").document(uid).collection("profile").document("info")
-                    .set(profile)
+                    .set(profile).await()
                 
                 // Save locally too
                 repository.saveUserProfile(profile)
@@ -3401,12 +3416,10 @@ class PlannerViewModel(
                     "areNotificationsEnabled" to _areNotificationsEnabled.value
                 )
                 db.collection("users").document(uid).collection("settings").document("info")
-                    .set(settings)
+                    .set(settings).await()
 
-                // 3. Batch write collections atomically and efficiently
+                // 3. Wait for every academic collection before reporting success
                 repository.writeAcademicBackup(db, uid)
-            } catch (e: Exception) {
-                android.util.Log.e("MedPulse", "PlannerViewModel operation failed")
             }
         }
     }
@@ -3525,206 +3538,8 @@ class PlannerViewModel(
                     .apply()
             }
 
-            // 2. Restore Timetable Classes
-            try {
-                val timetableSnapshot = db.collection("users").document(uid).collection("timetable_classes").get().await()
-                if (!timetableSnapshot.isEmpty) {
-                    for (doc in timetableSnapshot) {
-                        try {
-                            val c = doc.toObject(TimetableClass::class.java)
-                            if (c != null) repository.addClass(c)
-                        } catch (e: Exception) {
-                            val c = com.example.data.sync.FirestoreSyncManager.mapToTimetableClass(doc.data, doc.id, null)
-                            repository.addClass(c)
-                        }
-                    }
-                } else {
-                    val legacySnapshot = db.collection("users").document(uid).collection("timetable").get().await()
-                    for (doc in legacySnapshot) {
-                        try {
-                            val c = doc.toObject(TimetableClass::class.java)
-                            if (c != null) repository.addClass(c)
-                        } catch (e: Exception) {
-                            // ignore
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                android.util.Log.w("MedPulse", "PlannerViewModel operation failed")
-            }
-
-            // 3. Restore Attendance Records (Class attended with date, time, subject, status)
-            try {
-                val attendanceSnapshot = db.collection("users").document(uid).collection("attendance_records").get().await()
-                if (!attendanceSnapshot.isEmpty) {
-                    for (doc in attendanceSnapshot) {
-                        try {
-                            val r = doc.toObject(AttendanceRecord::class.java)
-                            if (r != null) repository.saveAttendanceRecord(r)
-                        } catch (e: Exception) {
-                            val r = com.example.data.sync.FirestoreSyncManager.mapToAttendanceRecord(doc.data, doc.id, null)
-                            repository.saveAttendanceRecord(r)
-                        }
-                    }
-                } else {
-                    val legacyAtt = db.collection("users").document(uid).collection("attendance").get().await()
-                    for (doc in legacyAtt) {
-                        try {
-                            val r = doc.toObject(AttendanceRecord::class.java)
-                            if (r != null) repository.saveAttendanceRecord(r)
-                        } catch (e: Exception) {
-                            // ignore
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                android.util.Log.w("MedPulse", "PlannerViewModel operation failed")
-            }
-
-            // 4. Restore Completed Syllabus Topics (Chapters completed with date, faculty, notes)
-            try {
-                val topicsSnapshot = db.collection("users").document(uid).collection("completed_syllabus_topics").get().await()
-                for (doc in topicsSnapshot) {
-                    val firestoreId = doc.id
-                    val data = doc.data
-                    val courseCode = (data["courseCode"] as? String) ?: ""
-                    val subject = (data["subject"] as? String) ?: ""
-                    val topicTitle = (data["topicTitle"] as? String) ?: ""
-
-                    // Check if already present locally by firestoreId or matching topic
-                    val existing = repository.getCompletedTopicByFirestoreId(firestoreId)
-                        ?: repository.findMatchingSimilarCompletedTopic(courseCode, subject, topicTitle)
-
-                    val parsed = try {
-                        doc.toObject(CompletedSyllabusTopic::class.java)
-                    } catch (e: Exception) {
-                        com.example.data.sync.FirestoreSyncManager.mapToCompletedTopic(data, firestoreId, existing?.id)
-                    }
-
-                    if (parsed != null) {
-                        val topicToSave = parsed.copy(
-                            id = existing?.id ?: 0,
-                            firestoreId = firestoreId,
-                            authorName = if (parsed.authorName.isNotBlank() && parsed.authorName != "Classmate") parsed.authorName else (data["authorName"] as? String ?: existing?.authorName ?: "")
-                        )
-                        if (existing != null) {
-                            repository.updateCompletedTopic(topicToSave)
-                        } else {
-                            repository.addCompletedTopicLocally(topicToSave)
-                        }
-                    }
-                }
-                repository.deduplicateCompletedTopics()
-            } catch (e: Exception) {
-                android.util.Log.w("MedPulse", "PlannerViewModel operation failed")
-            }
-
-            // 5. Restore Assignments (Written with date & status)
-            try {
-                val assignmentsSnapshot = db.collection("users").document(uid).collection("assignments").get().await()
-                for (doc in assignmentsSnapshot) {
-                    try {
-                        val a = doc.toObject(Assignment::class.java)
-                        if (a != null) {
-                            val existing = repository.getAssignmentByFirestoreId(doc.id)
-                                ?: repository.findMatchingSimilarAssignment(a.courseCode, a.subject, a.title)
-                            val toSave = a.copy(
-                                id = existing?.id ?: 0,
-                                firestoreId = doc.id,
-                                authorName = if (a.authorName.isNotBlank() && a.authorName != "Classmate") a.authorName else (existing?.authorName ?: a.authorName)
-                            )
-                            if (existing != null) {
-                                repository.addAssignmentLocally(toSave)
-                            } else {
-                                repository.addAssignmentLocally(toSave)
-                            }
-                        }
-                    } catch (e: Exception) {
-                        val existing = repository.getAssignmentByFirestoreId(doc.id)
-                        val a = com.example.data.sync.FirestoreSyncManager.mapToAssignment(doc.data, doc.id, existing?.id)
-                        repository.addAssignmentLocally(a)
-                    }
-                }
-                repository.deduplicateAssignments()
-            } catch (e: Exception) {
-                android.util.Log.w("MedPulse", "PlannerViewModel operation failed")
-            }
-
-            // 6. Restore Assessments (Written with date, type, syllabus)
-            try {
-                val assessmentsSnapshot = db.collection("users").document(uid).collection("assessments").get().await()
-                for (doc in assessmentsSnapshot) {
-                    try {
-                        val ass = doc.toObject(Assessment::class.java)
-                        if (ass != null) {
-                            val existing = repository.getAssessmentByFirestoreId(doc.id)
-                                ?: repository.findMatchingSimilarAssessment(ass.courseCode, ass.subject, ass.title)
-                            val toSave = ass.copy(
-                                id = existing?.id ?: 0,
-                                firestoreId = doc.id,
-                                authorName = if (ass.authorName.isNotBlank() && ass.authorName != "Classmate") ass.authorName else (existing?.authorName ?: ass.authorName)
-                            )
-                            if (existing != null) {
-                                repository.addAssessmentLocally(toSave)
-                            } else {
-                                repository.addAssessmentLocally(toSave)
-                            }
-                        }
-                    } catch (e: Exception) {
-                        val existing = repository.getAssessmentByFirestoreId(doc.id)
-                        val ass = com.example.data.sync.FirestoreSyncManager.mapToAssessment(doc.data, doc.id, existing?.id)
-                        repository.addAssessmentLocally(ass)
-                    }
-                }
-                repository.deduplicateAssessments()
-            } catch (e: Exception) {
-                android.util.Log.w("MedPulse", "PlannerViewModel operation failed")
-            }
-
-            // 7. Restore Daily Revisions & Study Tasks
-            try {
-                val studySnapshot = db.collection("users").document(uid).collection("study_tasks").get().await()
-                for (doc in studySnapshot) {
-                    try {
-                        val task = doc.toObject(StudyTask::class.java)
-                        if (task != null) repository.addStudyTask(task)
-                    } catch (e: Exception) {
-                        // ignore
-                    }
-                }
-            } catch (e: Exception) {
-                // ignore
-            }
-
-            // 8. Restore Exams
-            try {
-                val examsSnapshot = db.collection("users").document(uid).collection("exams").get().await()
-                for (doc in examsSnapshot) {
-                    try {
-                        val ex = doc.toObject(Exam::class.java)
-                        if (ex != null) repository.addExam(ex)
-                    } catch (e: Exception) {
-                        // ignore
-                    }
-                }
-            } catch (e: Exception) {
-                // ignore
-            }
-
-            // 9. Restore Planner Tasks
-            try {
-                val plannerSnapshot = db.collection("users").document(uid).collection("planner_tasks").get().await()
-                for (doc in plannerSnapshot) {
-                    try {
-                        val task = doc.toObject(PlannerTask::class.java)
-                        if (task != null) repository.addPlannerTask(task)
-                    } catch (e: Exception) {
-                        // ignore
-                    }
-                }
-            } catch (e: Exception) {
-                // ignore
-            }
+            // Restore by stable document ID, never by another device's Room row ID.
+            repository.restoreAcademicBackup(db, uid)
 
             // 10. Restore Shared Batch Records (Assignments, Assessments, Finished Chapters for this batch)
             try {
@@ -3756,7 +3571,7 @@ class PlannerViewModel(
         val email = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.email ?: _studentEmail.value
         
         viewModelScope.launch(Dispatchers.IO) {
-            val success = restoreDataFromFirebaseInternal(uid, email)
+            val success = kotlinx.coroutines.withTimeoutOrNull(120_000L) { restoreDataFromFirebaseInternal(uid, email) } ?: false
             withContext(Dispatchers.Main) {
                 onComplete(success)
             }

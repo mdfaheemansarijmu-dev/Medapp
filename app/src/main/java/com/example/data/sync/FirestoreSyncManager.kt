@@ -40,10 +40,7 @@ class FirestoreSyncManager(private val plannerDao: PlannerDao) {
 
         scope.launch {
             try {
-                // 1. Initial Bulk Push (idempotent, ensures cloud is populated)
-                performBulkPush(uid)
-
-                // 2. Register real-time listeners for all 8 collections
+                // Avoid pushing stale local state before the initial server snapshot.
                 setupRealtimeListeners(uid)
             } catch (e: Exception) {
                 android.util.Log.e("MedPulse", "FirestoreSyncManager operation failed")
@@ -699,6 +696,8 @@ class FirestoreSyncManager(private val plannerDao: PlannerDao) {
             room = map["room"] as? String,
             teacherName = map["teacherName"] as? String,
             colorHex = map["colorHex"] as? String ?: "#4F46E5",
+            authorName = map["authorName"] as? String ?: "",
+            authorUid = map["authorUid"] as? String ?: "",
             firestoreId = firestoreId
         )
     }
@@ -714,6 +713,8 @@ class FirestoreSyncManager(private val plannerDao: PlannerDao) {
                 status = map["status"] as? String ?: "Pending",
                 type = map["type"] as? String ?: "Assignment",
                 notes = map["notes"] as? String,
+                authorName = map["authorName"] as? String ?: "",
+                authorUid = map["authorUid"] as? String ?: "",
                 firestoreId = firestoreId
             )
         }
@@ -728,6 +729,8 @@ class FirestoreSyncManager(private val plannerDao: PlannerDao) {
                 type = map["type"] as? String ?: "Class Test",
                 status = map["status"] as? String ?: "Upcoming",
                 syllabus = map["syllabus"] as? String,
+                authorName = map["authorName"] as? String ?: "",
+                authorUid = map["authorUid"] as? String ?: "",
                 firestoreId = firestoreId
             )
         }
@@ -768,7 +771,7 @@ class FirestoreSyncManager(private val plannerDao: PlannerDao) {
                 courseCode = map["courseCode"] as? String ?: "",
                 title = map["title"] as? String ?: "",
                 date = (map["date"] as? Long) ?: 0L,
-                isCompleted = map["isCompleted"] as? Boolean ?: false,
+                isCompleted = (map["isCompleted"] ?: map["completed"]) as? Boolean ?: false,
                 category = map["category"] as? String ?: "General",
                 firestoreId = firestoreId
             )
@@ -786,14 +789,14 @@ class FirestoreSyncManager(private val plannerDao: PlannerDao) {
                 endTime = map["endTime"] as? String ?: "",
                 room = map["room"] as? String,
                 teacherName = map["teacherName"] as? String,
-                isCancelled = map["isCancelled"] as? Boolean ?: false,
+                isCancelled = (map["isCancelled"] ?: map["cancelled"]) as? Boolean ?: false,
                 colorHex = map["colorHex"] as? String ?: "#EF4444",
                 firestoreId = firestoreId
             )
         }
 
         fun mapToAttendanceRecord(map: Map<String, Any?>, firestoreId: String, localId: Int?): AttendanceRecord {
-            val isPresent = map["isPresent"] as? Boolean ?: false
+            val isPresent = (map["isPresent"] ?: map["present"]) as? Boolean ?: false
             val status = map["status"] as? String ?: (if (isPresent) "PRESENT" else "ABSENT")
             val timestamp = (map["recordedTimestamp"] as? Number)?.toLong() ?: System.currentTimeMillis()
             return AttendanceRecord(
@@ -823,6 +826,9 @@ class FirestoreSyncManager(private val plannerDao: PlannerDao) {
                 completionDate = dateVal,
                 teacherName = map["teacherName"] as? String,
                 notes = map["notes"] as? String,
+                authorName = map["authorName"] as? String ?: "",
+                authorUid = map["authorUid"] as? String ?: "",
+                isSharedWithBatch = (map["isSharedWithBatch"] ?: map["sharedWithBatch"]) as? Boolean ?: true,
                 firestoreId = firestoreId
             )
         }

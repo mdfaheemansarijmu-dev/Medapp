@@ -699,10 +699,10 @@ fun SettingsScreen(
                                     coroutineScope.launch {
                                         isBackingUp = true
                                         try {
-                                            viewModel.syncDataToFirebase()
-                                            Toast.makeText(context, "Data backed up to Firebase successfully!", Toast.LENGTH_SHORT).show()
+                                            viewModel.backupNow()
+                                            Toast.makeText(context, "Academic backup confirmed by Firebase.", Toast.LENGTH_SHORT).show()
                                         } catch (e: Exception) {
-                                            Toast.makeText(context, "Backup failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                                            Toast.makeText(context, "Backup incomplete. Check your connection and try again.", Toast.LENGTH_LONG).show()
                                         } finally {
                                             isBackingUp = false
                                         }
@@ -733,7 +733,7 @@ fun SettingsScreen(
                                         viewModel.restoreDataFromFirebase { success ->
                                             isRestoring = false
                                             if (success) {
-                                                Toast.makeText(context, "Data successfully restored from Firebase!", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(context, "Academic records restored. Verify your totals.", Toast.LENGTH_SHORT).show()
                                             } else {
                                                 Toast.makeText(context, "Failed to restore. No cloud backup found or network error.", Toast.LENGTH_LONG).show()
                                             }

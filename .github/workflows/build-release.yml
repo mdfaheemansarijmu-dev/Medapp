@@ -16,17 +16,30 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - run: bash gradlew testDebugUnitTest lintRelease assembleDebug --no-daemon --continue
+  firebase:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test functions/*.test.js
-      - run: bash gradlew testDebugUnitTest lintRelease assembleDebug --no-daemon
+      - run: |
+          npm --prefix functions install --ignore-scripts
+          node -e "require('./functions/index.js')"
+          node --test functions/*.test.js
       - run: |
           npm install --no-save firebase-tools@14 @firebase/rules-unit-testing@5 firebase@12
           npx firebase emulators:exec --only firestore --project demo-medpulse "node --test checks/firestore.test.mjs"
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: verify
+    needs: [verify, firebase]
     runs-on: ubuntu-latest
     environment: production
     permissions:

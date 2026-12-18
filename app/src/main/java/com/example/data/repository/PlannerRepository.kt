@@ -52,6 +52,55 @@ class PlannerRepository(private val plannerDao: PlannerDao) {
         write("schedule_overrides", plannerDao.getAllScheduleOverridesOnce()) { it.firestoreId }
     }
 
+    suspend fun restoreAcademicBackup(db: com.google.firebase.firestore.FirebaseFirestore, uid: String) {
+        val user = db.collection("users").document(uid)
+        suspend fun restore(name: String, legacy: String? = null, save: suspend (String, Map<String, Any?>) -> Unit) {
+            val source = com.google.firebase.firestore.Source.SERVER
+            var snapshot = user.collection(name).get(source).await()
+            if (snapshot.isEmpty && legacy != null) snapshot = user.collection(legacy).get(source).await()
+            for (doc in snapshot) {
+                check(com.example.AccountScope.uid() == uid)
+                save(doc.id, doc.data)
+            }
+        }
+        restore("timetable_classes", "timetable") { id, data ->
+            val local = plannerDao.getTimetableClassByFirestoreId(id)
+            plannerDao.insertClass(FirestoreSyncManager.mapToTimetableClass(data, id, local?.id))
+        }
+        restore("attendance_records", "attendance") { id, data ->
+            val local = plannerDao.getAttendanceRecordByFirestoreId(id)
+            plannerDao.insertAttendanceRecord(FirestoreSyncManager.mapToAttendanceRecord(data, id, local?.id))
+        }
+        restore("completed_syllabus_topics") { id, data ->
+            val local = plannerDao.getCompletedTopicByFirestoreId(id)
+            plannerDao.insertCompletedTopic(FirestoreSyncManager.mapToCompletedTopic(data, id, local?.id))
+        }
+        restore("assignments") { id, data ->
+            val local = plannerDao.getAssignmentByFirestoreId(id)
+            plannerDao.insertAssignment(FirestoreSyncManager.mapToAssignment(data, id, local?.id))
+        }
+        restore("assessments") { id, data ->
+            val local = plannerDao.getAssessmentByFirestoreId(id)
+            plannerDao.insertAssessment(FirestoreSyncManager.mapToAssessment(data, id, local?.id))
+        }
+        restore("study_tasks") { id, data ->
+            val local = plannerDao.getStudyTaskByFirestoreId(id)
+            plannerDao.insertStudyTask(FirestoreSyncManager.mapToStudyTask(data, id, local?.id))
+        }
+        restore("exams") { id, data ->
+            val local = plannerDao.getExamByFirestoreId(id)
+            plannerDao.insertExam(FirestoreSyncManager.mapToExam(data, id, local?.id))
+        }
+        restore("planner_tasks") { id, data ->
+            val local = plannerDao.getPlannerTaskByFirestoreId(id)
+            plannerDao.insertPlannerTask(FirestoreSyncManager.mapToPlannerTask(data, id, local?.id))
+        }
+        restore("schedule_overrides") { id, data ->
+            val local = plannerDao.getScheduleOverrideByFirestoreId(id)
+            plannerDao.insertOverride(FirestoreSyncManager.mapToScheduleOverride(data, id, local?.id))
+        }
+    }
+
     // Timetable API
     fun getTimetable(courseCode: String): Flow<List<TimetableClass>> =
         plannerDao.getTimetableForCourse(courseCode)
