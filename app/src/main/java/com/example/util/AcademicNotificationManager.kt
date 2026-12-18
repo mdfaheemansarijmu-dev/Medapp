@@ -273,7 +273,7 @@ object AcademicNotificationManager {
         for (item in futureNotifications) {
             val triggerTime = if (item.triggerTime <= now) now + 2000L else item.triggerTime
             val intent = Intent(context, com.example.receivers.NotificationReceiver::class.java).apply {
-            putExtra("storageOwner", com.example.AccountScope.database())
+                putExtra("storageOwner", com.example.AccountScope.database())
                 putExtra("title", item.title)
                 putExtra("message", item.message)
                 putExtra("id", item.id)

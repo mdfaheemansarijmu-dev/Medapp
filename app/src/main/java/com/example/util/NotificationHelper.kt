@@ -267,7 +267,7 @@ object NotificationHelper {
 
         if (showCompletedAction && itemId.isNotEmpty()) {
             val doneIntent = Intent(context, NotificationReceiver::class.java).apply {
-            putExtra("storageOwner", com.example.AccountScope.database())
+                putExtra("storageOwner", com.example.AccountScope.database())
                 action = "com.example.ACTION_MARK_COMPLETED"
                 putExtra("id", notificationId)
                 putExtra("item_id", itemId)

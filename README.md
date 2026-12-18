@@ -1,21 +1,5 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# MedPulse for Android
 
-# Run and deploy your AI Studio app
+Open the project in Android Studio using JDK 21. Run a debug build on a test device with a dedicated test Firebase project. Keep production credentials out of local development. Cloud AI is optional and defaults to offline processing.
 
-This contains everything you need to run your app locally.
-
-View your app in AI Studio: https://ai.studio/apps/96fdc7dd-d24f-4baf-9623-0e4c075405b0
-
-## Run Locally
-
-**Prerequisites:**  [Android Studio](https://developer.android.com/studio)
-
-
-1. Open Android Studio
-2. Select **Open** and choose the directory containing this project
-3. Allow Android Studio to fix any incompatibilities as it imports the project.
-4. Create a file named `.env` in the project directory and set `GEMINI_API_KEY` in that file to your Gemini API key (see `.env.example` for an example)
-5. Remove this line from the app's `build.gradle.kts` file: `signingConfig = signingConfigs.getByName("debugConfig")`
-6. Run the app on an emulator or physical device
+Read [LAUNCH.md](LAUNCH.md) before enabling shared batches, signing a build or changing an installation. The release pipeline runs on version tags. Keep tags restricted to reviewed commits.

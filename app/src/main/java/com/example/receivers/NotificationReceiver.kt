@@ -40,6 +40,7 @@ class NotificationReceiver : BroadcastReceiver() {
 
                 // 2. Perform Room DB update asynchronously in IO Thread
                 if (itemId.isNotEmpty()) {
+                    val pending = goAsync()
                     CoroutineScope(Dispatchers.IO).launch {
                         try {
                             val db = Room.databaseBuilder(
@@ -50,28 +51,34 @@ class NotificationReceiver : BroadcastReceiver() {
                             .addMigrations(PlannerDatabase.MIGRATION_9_10)
                             .build()
 
-                            when {
-                                itemId.startsWith("asg_") -> {
-                                    val idVal = itemId.substringAfter("asg_").toIntOrNull()
-                                    if (idVal != null) {
-                                        db.plannerDao().updateAssignmentStatus(idVal, "Completed")
+                            try {
+                                when {
+                                    itemId.startsWith("asg_") -> {
+                                        val idVal = itemId.substringAfter("asg_").toIntOrNull()
+                                        if (idVal != null) {
+                                            db.plannerDao().updateAssignmentStatus(idVal, "Completed")
+                                        }
+                                    }
+                                    itemId.startsWith("asm_") -> {
+                                        val idVal = itemId.substringAfter("asm_").toIntOrNull()
+                                        if (idVal != null) {
+                                            db.plannerDao().updateAssessmentStatus(idVal, "Completed")
+                                        }
+                                    }
+                                    itemId.startsWith("study_") -> {
+                                        val idVal = itemId.substringAfter("study_").toIntOrNull()
+                                        if (idVal != null) {
+                                            db.plannerDao().updateStudyTaskProgress(idVal, 100)
+                                        }
                                     }
                                 }
-                                itemId.startsWith("asm_") -> {
-                                    val idVal = itemId.substringAfter("asm_").toIntOrNull()
-                                    if (idVal != null) {
-                                        db.plannerDao().updateAssessmentStatus(idVal, "Completed")
-                                    }
-                                }
-                                itemId.startsWith("study_") -> {
-                                    val idVal = itemId.substringAfter("study_").toIntOrNull()
-                                    if (idVal != null) {
-                                        db.plannerDao().updateStudyTaskProgress(idVal, 100)
-                                    }
-                                }
+                            } finally {
+                                db.close()
                             }
                         } catch (e: Exception) {
                             android.util.Log.e("MedPulse", "NotificationReceiver operation failed")
+                        } finally {
+                            pending.finish()
                         }
                     }
                 }
@@ -86,7 +93,7 @@ class NotificationReceiver : BroadcastReceiver() {
                 val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
                 val nextIntent = Intent(context, NotificationReceiver::class.java).apply {
-            putExtra("storageOwner", com.example.AccountScope.database())
+                    putExtra("storageOwner", owner)
                     putExtra("title", "$title (Snoozed)")
                     putExtra("message", message)
                     putExtra("id", id)

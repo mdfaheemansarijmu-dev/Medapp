@@ -1,0 +1,60 @@
+# MedPulse launch checklist
+
+Keep distribution paused while completing this list. The pull request does not change the live database, revoke old credentials, replace published APKs or remove old files from Git history.
+
+## 1. Protect existing students first
+
+- Pause the existing download page and debug release distribution. Preserve your private records of past versions and signing certificates.
+- Review deployed Firestore rules and usage now. If shared access is open, temporarily deny the shared paths while you provision verified memberships. Check for broader overlapping grants. Preserve unrelated production rules and collections.
+- Rotate previously distributed Gemini developer keys. Review usage and billing. Retire trust in the old debug certificate in OAuth and API restrictions as part of the cutover. Coordinate this with student recovery so existing students retain a way to log in.
+- Never tell students to uninstall or clear storage until they have a verified recovery path. The old app can report success prematurely. Keep it installed on the original phone. Compare actual server records with the phone, including older attendance, exam dates, tasks and assignments past the old caps. Preserve missing records separately. Chats, local reminders, photos, drafts and guest data are outside the academic restore guarantee.
+- Test restoration on a separate device with the same account and the new signer. The package remains `com.example`. Changing the certificate prevents an ordinary in-place update. The new app deliberately ignores the old mixed-account database. No automatic transfer of offline-only legacy data is provided. If recovery is incomplete, stop the rollout and plan a verified export/import first.
+
+## 2. Configure release signing privately
+
+1. In Android Studio, choose Build > Generate Signed Bundle / APK > APK > Create new. Use alias `upload`. Save the keystore outside the repo, use strong passwords, and keep an encrypted offline backup. Never send key material or passwords in chat.
+2. Run `keytool -list -v -keystore "C:\private\medpulse.jks" -alias upload` using your real path. Register SHA-1 and SHA-256 in Firebase Project Settings for the Android app. Download the refreshed Google services configuration, verify the package and OAuth client, and replace `app/google-services.json` before the release build. Test Google sign-in on a separate device.
+3. In GitHub Settings > Environments, create **production**. Limit deployment to reviewed version tags and configure required approval where available. Restrict tag creation and workflow edits. Store the following in this environment.
+
+| Type | Name | Value |
+|---|---|---|
+| Secret | RELEASE_KEYSTORE_BASE64 | Entire new keystore as one Base64 string |
+| Secret | STORE_PASSWORD | Store password |
+| Secret | KEY_PASSWORD | Private key password |
+| Variable | SIGNER_SHA256 | New certificate SHA-256 in lowercase without colons |
+| Optional variable | AI_PROXY_URL | Function URL ending in /medpulseAI/ |
+
+On Windows, use PowerShell locally to copy the keystore for the secret field. Clear the clipboard after pasting. Disable clipboard history and syncing beforehand.
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\private\medpulse.jks")) | Set-Clipboard
+```
+
+## 3. Provision batch access
+
+In Firestore create one document per verified student at `batch_memberships/{batchKey}/members/{firebaseUid}`. Use the exact batch key from MedPulse sync diagnostics and the UID from Firebase Authentication. Verify identity against the roster. Set the string field `role` to `student`, `representative` or `admin`. A student reads the batch. The latter two roles can also publish, edit and delete shared records for that batch. Only trusted Console or Admin SDK operators manage roles. Remove membership when access ends.
+
+After the emulator tests pass, compare the entire live ruleset with `firestore.rules`. Deploy to a test project first with `firebase deploy --only firestore:rules --project PROJECT_ID`. Verify the project ID before repeating on production. Older clients may show permission errors. Do not follow old prompts to enable public access.
+
+## 4. Optional AI
+
+The app defaults to offline parsing. For cloud processing, review student consent, document handling, billing and the selected models. Use a Firebase project configured for Functions billing and the Gemini API. In a trusted checkout run the following with the intended project ID.
+
+```powershell
+npm --prefix functions install
+firebase functions:secrets:set GEMINI_API_KEY --project PROJECT_ID
+firebase deploy --only functions:medpulseAI --project PROJECT_ID
+```
+
+Set AI_PROXY_URL to the deployed HTTPS cloudfunctions.net URL with a trailing slash. Rebuild the app. Test sign-in and an innocuous sample. The initial limits are 10 requests per UID and 300 total per UTC day. Retries and failed upstream calls consume quota. These limits do not guarantee a spending ceiling. Configure billing alerts. App Check enforcement is separate and has not been enabled.
+
+## 5. Pilot before tagging
+
+- Require successful Android tests, lint, debug assembly, backend tests and Firestore emulator checks. Build a private signed candidate in Android Studio with the same certificate. The automatic publishing workflow is for public releases.
+- Test two accounts on one phone. Sign out, switch accounts and restart offline. Check chats, attendance, profile, reminders and scheduled actions. Switch back and verify the first account.
+- Test a student, a representative and an unrelated account. Verify shared edits and deletes are restricted. Verify individual planner edits remain private. Confirm denied actions show understandable feedback.
+- Back up more than 60 assignments and 250 attendance entries, restore on a clean second device, repeat restore, and compare counts, authors, completion flags, overrides and timestamps. Test offline backup failures.
+- Test installation, Google login, calendar, camera and reminders with permissions denied and granted. Reject wrong-signer and older APKs. Test a higher version signed by the same new key.
+- Confirm the version code (10000 plus workflow run number) exceeds every earlier production code. Use an increasing numeric tag such as `v4.0.0` only after approval. The workflow publishes MedPulse.apk and its checksum. Confirm the website points to the verified release before reopening downloads.
+
+References: [Android signing](https://developer.android.com/studio/publish/app-signing), [Google login](https://firebase.google.com/docs/auth/android/google-signin), [Firestore rules](https://firebase.google.com/docs/rules/insecure-rules), [Functions secrets](https://firebase.google.com/docs/functions/config-env).
