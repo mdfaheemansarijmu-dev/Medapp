@@ -65,6 +65,10 @@ object AcademicDateParser {
         "sun" to Calendar.SUNDAY
     )
 
+    private val weekday = Regex("""\b(next\s+)?(""" + DAY_OF_WEEK_MAP.keys.joinToString("|") + """)\b""")
+    private val monthWord = Regex("""\b(""" + MONTH_MAP.keys.joinToString("|") + """)\b""")
+
+
     /**
      * Parses any text string containing dates and/or times into a full ParsedDateTimeResult.
      */
@@ -187,16 +191,14 @@ object AcademicDateParser {
                 }
                 else -> {
                     // 5. Day of the week: "next monday", "this friday", "wednesday"
-                    for ((dayName, targetDay) in DAY_OF_WEEK_MAP) {
-                        if (lower.contains(dayName)) {
-                            val isNext = lower.contains("next $dayName")
-                            var diff = targetDay - cal.get(Calendar.DAY_OF_WEEK)
-                            if (diff <= 0) diff += 7
-                            if (isNext && diff < 7) diff += 7
-                            cal.add(Calendar.DAY_OF_YEAR, diff)
-                            hasExplicitDate = true
-                            break
-                        }
+                    val match = weekday.find(lower)
+                    if (match != null) {
+                        val targetDay = DAY_OF_WEEK_MAP.getValue(match.groupValues[2])
+                        var diff = targetDay - cal.get(Calendar.DAY_OF_WEEK)
+                        if (diff <= 0) diff += 7
+                        if (match.groupValues[1].isNotEmpty() && diff < 7) diff += 7
+                        cal.add(Calendar.DAY_OF_YEAR, diff)
+                        hasExplicitDate = true
                     }
                 }
             }
@@ -258,8 +260,8 @@ object AcademicDateParser {
     fun containsDateReference(text: String): Boolean {
         val lower = text.lowercase(Locale.US)
         if (lower.contains("today") || lower.contains("tomorrow") || lower.contains("yesterday")) return true
-        if (DAY_OF_WEEK_MAP.keys.any { lower.contains(it) }) return true
-        if (MONTH_MAP.keys.any { lower.contains(it) }) return true
+        if (weekday.containsMatchIn(lower)) return true
+        if (monthWord.containsMatchIn(lower)) return true
         if (Pattern.compile("\\b\\d{1,2}[-/.]\\d{1,2}").matcher(lower).find()) return true
         return false
     }
