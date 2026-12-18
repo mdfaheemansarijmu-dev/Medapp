@@ -1,27 +1,28 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // User personal cloud profile, backups, and sync
-    match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
-      match /{document=**} {
-        allow read, write: if request.auth != null && request.auth.uid == userId;
-      }
+    function signedIn() {
+      return request.auth != null && request.auth.token.firebase.sign_in_provider != 'anonymous';
     }
-
-    // Real-time batch broadcasting: assignments, assessments, timetable, completed topics, notices
-    // Shared between students of the same college, course, year, and batch
-    match /shared_batches/{batchKey} {
-      allow read, write: if true;
-      match /{document=**} {
-        allow read, write: if true;
-      }
+    function hasRole(batch, roles) {
+      return signedIn() && get(/databases/$(database)/documents/batch_memberships/$(batch)/members/$(request.auth.uid)).data.role in roles;
     }
-
-    // Reference data (gazetted holidays)
-    match /gazetted_holidays/{document=**} {
+    match /users/{uid}/{path=**} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+    // Membership is provisioned only by trusted operators via Admin SDK or Console.
+    match /batch_memberships/{batch}/members/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+    }
+    match /shared_batches/{batch}/{kind}/{id} {
+      function supported() {
+        return kind in ['notices','assignments','assessments','completed_chapters','timetable'];
+      }
+      allow read: if supported() && hasRole(batch, ['student','representative','admin']);
+      allow write: if supported() && hasRole(batch, ['representative','admin']);
+    }
+    match /gazetted_holidays/{path=**} {
       allow read: if true;
-      allow write: if false;
     }
   }
 }

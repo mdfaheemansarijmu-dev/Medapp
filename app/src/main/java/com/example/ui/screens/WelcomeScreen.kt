@@ -159,7 +159,7 @@ fun WelcomeScreen(
     val studentEmail by viewModel.studentEmail.collectAsStateWithLifecycle()
 
     // Onboarding draft persistence: allows user to safely resume if closed halfway through
-    val onboardingDraftPrefs = remember { context.getSharedPreferences("medpulse_onboarding_draft", Context.MODE_PRIVATE) }
+    val onboardingDraftPrefs = remember { context.getSharedPreferences(com.example.AccountScope.storage("medpulse_onboarding_draft"), Context.MODE_PRIVATE) }
 
     LaunchedEffect(Unit) {
         val draftStepStr = onboardingDraftPrefs.getString("draft_step", null)

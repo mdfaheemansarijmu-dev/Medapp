@@ -11,7 +11,6 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
         super.onMessageReceived(remoteMessage)
-        Log.d(TAG, "From: ${remoteMessage.from}")
 
         // 1. Extract title and body from the notification payload or data payload
         var title = remoteMessage.notification?.title
@@ -22,7 +21,6 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
 
         // Data payload overrides notification payload (or provides advanced data fields)
         if (remoteMessage.data.isNotEmpty()) {
-            Log.d(TAG, "Message data payload: ${remoteMessage.data}")
             remoteMessage.data["title"]?.let { title = it }
             remoteMessage.data["body"]?.let { body = it }
             remoteMessage.data["message"]?.let { body = it } // fallback parameter
@@ -49,10 +47,9 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        Log.d(TAG, "Refreshed FCM registration token: $token")
         
         // Save token locally in shared preferences so user can see/copy it for diagnostic test runs
-        val sharedPrefs = applicationContext.getSharedPreferences("med_planner_prefs", Context.MODE_PRIVATE)
+        val sharedPrefs = applicationContext.getSharedPreferences(com.example.AccountScope.storage("med_planner_prefs"), Context.MODE_PRIVATE)
         sharedPrefs.edit().putString("fcm_registration_token", token).apply()
     }
 

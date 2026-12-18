@@ -677,7 +677,7 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (isCloudSyncActive) "Your schedule, attendance, and notes are securely backed up to Firebase Firestore in real-time." else "Please sign in to MedPulse account to protect your data.",
+                                text = if (isCloudSyncActive) "Cloud sync is connected. Verify your records before changing devices." else "Please sign in to MedPulse account to protect your data.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -699,10 +699,10 @@ fun SettingsScreen(
                                     coroutineScope.launch {
                                         isBackingUp = true
                                         try {
-                                            viewModel.syncDataToFirebase()
-                                            Toast.makeText(context, "Data backed up to Firebase successfully!", Toast.LENGTH_SHORT).show()
+                                            viewModel.backupNow()
+                                            Toast.makeText(context, "Academic backup confirmed by Firebase.", Toast.LENGTH_SHORT).show()
                                         } catch (e: Exception) {
-                                            Toast.makeText(context, "Backup failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                                            Toast.makeText(context, "Backup incomplete. Check your connection and try again.", Toast.LENGTH_LONG).show()
                                         } finally {
                                             isBackingUp = false
                                         }
@@ -733,7 +733,7 @@ fun SettingsScreen(
                                         viewModel.restoreDataFromFirebase { success ->
                                             isRestoring = false
                                             if (success) {
-                                                Toast.makeText(context, "Data successfully restored from Firebase!", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(context, "Academic records restored. Verify your totals.", Toast.LENGTH_SHORT).show()
                                             } else {
                                                 Toast.makeText(context, "Failed to restore. No cloud backup found or network error.", Toast.LENGTH_LONG).show()
                                             }
@@ -1618,12 +1618,12 @@ fun SettingsScreen(
                         ) {
                             Column(modifier = Modifier.padding(10.dp)) {
                                 Text(
-                                    text = "Firebase Rule Warning",
+                                    text = "Batch access required",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.colorScheme.error
                                 )
                                 Text(
-                                    text = "Firestore security rules in Firebase Console are blocking access to 'shared_batches'. Ensure rules allow read/write or enable Anonymous Authentication in Firebase Console.",
+                                    text = "Ask your class administrator to check your batch membership and publishing permissions.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onErrorContainer
                                 )
@@ -1631,15 +1631,15 @@ fun SettingsScreen(
                                 OutlinedButton(
                                     onClick = {
                                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        val rulesSnippet = "match /shared_batches/{batchKey}/{document=**} {\n  allow read, write: if true;\n}"
-                                        clipboard.setPrimaryClip(ClipData.newPlainText("Firestore Rule", rulesSnippet))
-                                        Toast.makeText(context, "Rule snippet copied to clipboard!", Toast.LENGTH_SHORT).show()
+                                        val rulesSnippet = "Please verify my MedPulse batch membership and permissions."
+                                        clipboard.setPrimaryClip(ClipData.newPlainText("Access Request", rulesSnippet))
+                                        Toast.makeText(context, "Request copied.", Toast.LENGTH_SHORT).show()
                                     },
                                     shape = RoundedCornerShape(8.dp)
                                 ) {
                                     Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Copy Firestore Rule Snippet", style = MaterialTheme.typography.labelSmall)
+                                    Text("Copy Access Request", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
@@ -2686,15 +2686,10 @@ fun GeminiAISettingsCard(
     modifier: Modifier = Modifier
 ) {
     val selectedModel by viewModel.selectedGeminiModel.collectAsStateWithLifecycle()
-    val customApiKey by viewModel.customGeminiApiKey.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     var showModelChooserDialog by remember { mutableStateOf(false) }
-    var showApiKeyDialog by remember { mutableStateOf(false) }
-    var apiKeyInput by remember(customApiKey) { mutableStateOf(customApiKey) }
-
-    val isCloudKeyConfigured = GeminiParserService.isValidApiKey(customApiKey) ||
-            GeminiParserService.isValidApiKey(BuildConfig.GEMINI_API_KEY)
+    val isCloudKeyConfigured = BuildConfig.AI_PROXY_URL.isNotBlank()
 
     Card(
         shape = RoundedCornerShape(20.dp),
@@ -2793,34 +2788,7 @@ fun GeminiAISettingsCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
 
-            // API Key Configuration Row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { showApiKeyDialog = true }
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Google AI Studio API Key",
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = if (customApiKey.isNotBlank()) "••••••••••••${customApiKey.takeLast(4)}" else if (GeminiParserService.isValidApiKey(BuildConfig.GEMINI_API_KEY)) "Injected from Environment" else "Not set (Using built-in offline engine)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                OutlinedButton(
-                    onClick = { showApiKeyDialog = true },
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(if (customApiKey.isNotBlank()) "Edit Key" else "Add Key", style = MaterialTheme.typography.labelMedium)
-                }
-            }
+            Text(if (isCloudKeyConfigured) "Cloud requests require sign-in." else "Offline mode enabled.")
         }
     }
 
@@ -2878,58 +2846,6 @@ fun GeminiAISettingsCard(
         )
     }
 
-    // API Key Dialog
-    if (showApiKeyDialog) {
-        AlertDialog(
-            onDismissRequest = { showApiKeyDialog = false },
-            title = {
-                Text("Google AI Studio Key", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "Paste your Gemini API key from Google AI Studio (aistudio.google.com). Leave empty to use the 100% offline ML Kit intelligent table engine.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = apiKeyInput,
-                        onValueChange = { apiKeyInput = it },
-                        label = { Text("Gemini API Key") },
-                        placeholder = { Text("AIzaSy...") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    viewModel.setCustomGeminiApiKey(apiKeyInput.trim())
-                    showApiKeyDialog = false
-                    Toast.makeText(context, if (apiKeyInput.trim().isNotBlank()) "Gemini API Key saved!" else "Offline mode active", Toast.LENGTH_SHORT).show()
-                }) {
-                    Text("Save Key")
-                }
-            },
-            dismissButton = {
-                if (customApiKey.isNotBlank()) {
-                    TextButton(onClick = {
-                        apiKeyInput = ""
-                        viewModel.setCustomGeminiApiKey("")
-                        showApiKeyDialog = false
-                        Toast.makeText(context, "API Key cleared. Using offline intelligent engine.", Toast.LENGTH_SHORT).show()
-                    }) {
-                        Text("Clear Key", color = MaterialTheme.colorScheme.error)
-                    }
-                } else {
-                    TextButton(onClick = { showApiKeyDialog = false }) {
-                        Text("Cancel")
-                    }
-                }
-            }
-        )
-    }
 }
 
 

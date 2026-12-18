@@ -9,11 +9,11 @@ data class GitHubRelease(
     val assets: List<GitHubReleaseAsset>
 ) {
     /**
-     * Extracts browser_download_url of the first APK asset in the release.
+     * Extracts browser_download_url of the official MedPulse APK asset in the release.
      */
     val apkDownloadUrl: String?
-        get() = assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }?.browserDownloadUrl
-            ?: assets.firstOrNull()?.browserDownloadUrl
+        get() = assets.firstOrNull { it.name == "MedPulse.apk" }?.browserDownloadUrl
+
 
     /**
      * Normalized version string stripped of 'v' / 'V' prefix.

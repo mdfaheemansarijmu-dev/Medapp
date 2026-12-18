@@ -24,12 +24,12 @@ object AcademicNotificationManager {
     // Load list of already scheduled notifications
     @Synchronized
     fun getScheduledNotifications(context: Context): List<ScheduledNotification> {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences(com.example.AccountScope.storage(PREFS_NAME), Context.MODE_PRIVATE)
         val json = prefs.getString(KEY_SCHEDULED, null) ?: return emptyList()
         return try {
             adapter.fromJson(json) ?: emptyList()
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to parse scheduled notifications", e)
+            android.util.Log.e("MedPulse", "AcademicNotificationManager operation failed")
             emptyList()
         }
     }
@@ -37,12 +37,12 @@ object AcademicNotificationManager {
     // Save list of scheduled notifications
     @Synchronized
     private fun saveScheduledNotifications(context: Context, list: List<ScheduledNotification>) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences(com.example.AccountScope.storage(PREFS_NAME), Context.MODE_PRIVATE)
         try {
             val json = adapter.toJson(list)
             prefs.edit().putString(KEY_SCHEDULED, json).apply()
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to serialize scheduled notifications", e)
+            android.util.Log.e("MedPulse", "AcademicNotificationManager operation failed")
         }
     }
 
@@ -81,7 +81,6 @@ object AcademicNotificationManager {
         }
 
         if (alreadyExists) {
-            Log.d(TAG, "Notification for $type: $subject at $targetTime already exists. Skipping duplicate.")
             return
         }
 
@@ -90,6 +89,7 @@ object AcademicNotificationManager {
 
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent = Intent(context, com.example.receivers.NotificationReceiver::class.java).apply {
+            putExtra("storageOwner", com.example.AccountScope.database())
             putExtra("title", title)
             putExtra("message", message)
             putExtra("id", uniqueId)
@@ -130,9 +130,8 @@ object AcademicNotificationManager {
             )
             currentList.add(newNotification)
             saveScheduledNotifications(context, currentList)
-            Log.d(TAG, "Successfully scheduled alarm clock ID: $uniqueId for $type: $subject at trigger $triggerTime")
         } catch (e: Exception) {
-            Log.w(TAG, "Failed setAlarmClock, trying setExactAndAllowWhileIdle fallback: ${e.message}")
+            android.util.Log.w("MedPulse", "AcademicNotificationManager operation failed")
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerTime, pendingIntent)
@@ -152,7 +151,7 @@ object AcademicNotificationManager {
                 currentList.add(newNotification)
                 saveScheduledNotifications(context, currentList)
             } catch (e2: Exception) {
-                Log.e(TAG, "Failed all alarm scheduling for ID: $uniqueId", e2)
+                android.util.Log.e("MedPulse", "AcademicNotificationManager operation failed")
             }
         }
     }
@@ -180,7 +179,6 @@ object AcademicNotificationManager {
                     pendingIntent.cancel()
                 }
                 iterator.remove()
-                Log.d(TAG, "Canceled alarm with ID: ${item.id} of type: $type")
             }
         }
         saveScheduledNotifications(context, currentList)
@@ -207,7 +205,6 @@ object AcademicNotificationManager {
             }
             currentList.removeAt(itemIndex)
             saveScheduledNotifications(context, currentList)
-            Log.d(TAG, "Canceled single alarm with ID: $id")
         }
     }
 
@@ -232,7 +229,6 @@ object AcademicNotificationManager {
             }
             currentList.removeAt(itemIndex)
             saveScheduledNotifications(context, currentList)
-            Log.d(TAG, "Canceled alarm with itemId: $itemId")
         }
     }
 
@@ -246,9 +242,7 @@ object AcademicNotificationManager {
         val futureNotifications = currentList.filter { it.targetTime > now }
         if (futureNotifications.size != currentList.size) {
             saveScheduledNotifications(context, futureNotifications)
-            Log.d(TAG, "Verified existing notifications. Cleared ${currentList.size - futureNotifications.size} expired items.")
         } else {
-            Log.d(TAG, "Verified existing notifications. All ${currentList.size} items are in the future.")
         }
     }
 
@@ -279,6 +273,7 @@ object AcademicNotificationManager {
         for (item in futureNotifications) {
             val triggerTime = if (item.triggerTime <= now) now + 2000L else item.triggerTime
             val intent = Intent(context, com.example.receivers.NotificationReceiver::class.java).apply {
+                putExtra("storageOwner", com.example.AccountScope.database())
                 putExtra("title", item.title)
                 putExtra("message", item.message)
                 putExtra("id", item.id)
@@ -304,9 +299,8 @@ object AcademicNotificationManager {
                 )
                 val clockInfo = AlarmManager.AlarmClockInfo(triggerTime, showIntent)
                 alarmManager.setAlarmClock(clockInfo, pendingIntent)
-                Log.d(TAG, "Rescheduled alarm clock ID: ${item.id} at $triggerTime")
             } catch (e: Exception) {
-                Log.w(TAG, "Failed setAlarmClock during reschedule, trying fallback for ID: ${item.id}", e)
+                android.util.Log.w("MedPulse", "AcademicNotificationManager operation failed")
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                         alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerTime, pendingIntent)
@@ -314,7 +308,7 @@ object AcademicNotificationManager {
                         alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerTime, pendingIntent)
                     }
                 } catch (e2: Exception) {
-                    Log.e(TAG, "Failed fallback reschedule for ID: ${item.id}", e2)
+                    android.util.Log.e("MedPulse", "AcademicNotificationManager operation failed")
                 }
             }
         }

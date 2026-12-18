@@ -47,8 +47,30 @@ class MainActivity : ComponentActivity() {
     private lateinit var repository: PlannerRepository
     private lateinit var viewModel: PlannerViewModel
 
+    private val session by lazy { AccountScope.database() }
+    private val authListener = com.google.firebase.auth.FirebaseAuth.AuthStateListener {
+        if (!isFinishing && session != AccountScope.database()) {
+            viewModel.stopSession()
+            getSystemService(android.app.NotificationManager::class.java)?.cancelAll()
+            startActivity(Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK
+            })
+            finish()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("storageOwner", session)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onDestroy() {
+        com.google.firebase.auth.FirebaseAuth.getInstance().removeAuthStateListener(authListener)
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        super.onCreate(savedInstanceState?.takeIf { it.getString("storageOwner") == session })
         enableEdgeToEdge()
 
         // Set college timezone (Indian Standard Time, Asia/Kolkata) as standard for Indian medical institutions
@@ -68,10 +90,9 @@ class MainActivity : ComponentActivity() {
         database = Room.databaseBuilder(
             applicationContext,
             PlannerDatabase::class.java,
-            "acuity_planner_db"
+            session
         )
         .addMigrations(PlannerDatabase.MIGRATION_9_10)
-        .fallbackToDestructiveMigration()
         .build()
 
         repository = PlannerRepository(database.plannerDao())
@@ -80,6 +101,7 @@ class MainActivity : ComponentActivity() {
         val factory = PlannerViewModelFactory(application, repository)
         viewModel = ViewModelProvider(this, factory)[PlannerViewModel::class.java]
 
+        com.google.firebase.auth.FirebaseAuth.getInstance().addAuthStateListener(authListener)
         setContent {
             val isDarkTheme by viewModel.isDarkTheme.collectAsStateWithLifecycle()
             MyApplicationTheme(darkTheme = isDarkTheme) {

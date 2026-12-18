@@ -1,110 +1,88 @@
-name: Build and Attach Release APK
-
+name: Verify and release MedPulse
 on:
+  pull_request:
   push:
-    tags:
-      - 'v*'
-
+    tags: ['v*']
 permissions:
-  contents: write
-
+  contents: read
 jobs:
-  build:
-    name: Build APK and Create Release
+  verify:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Set up Java 21
-        uses: actions/setup-java@v5
+      - uses: actions/checkout@v4
         with:
-          distribution: 'temurin'
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
           java-version: '21'
-          cache: 'gradle'
-
-      - name: Restore Permanent Debug Keystore
-        env:
-          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
-          PERMANENT_KEY_FALLBACK: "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"
+          cache: gradle
+      - run: bash gradlew testDebugUnitTest lintRelease assembleDebug --no-daemon --continue
+      - name: Summarize failed checks
+        if: failure()
         run: |
-          set -e
-          if [ -s debug.keystore ]; then
-            echo "debug.keystore found in root directory"
-          elif [ -s app/keystore/permanent_debug.base64 ]; then
-            echo "Restoring debug.keystore from app/keystore/permanent_debug.base64"
-            base64 -d app/keystore/permanent_debug.base64 > debug.keystore
-          elif [ -s debug.keystore.base64 ]; then
-            echo "Restoring debug.keystore from debug.keystore.base64"
-            base64 -d debug.keystore.base64 > debug.keystore
-          elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            echo "Restoring debug.keystore from secret DEBUG_KEYSTORE_BASE64"
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
-          elif [ -n "$PERMANENT_KEY_FALLBACK" ]; then
-            echo "Restoring debug.keystore from built-in permanent key"
-            printf '%s' "$PERMANENT_KEY_FALLBACK" | base64 --decode > debug.keystore
-          else
-            echo "ERROR: Permanent keystore not found in repository or secrets!"
-            exit 1
-          fi
-          chmod 600 debug.keystore
-          test -s debug.keystore
-          echo "Verifying permanent keystore signature..."
-          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA256:|Owner"
-
-      - name: Restore Google Services Configuration
-        env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-        run: |
-          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            mkdir -p app
-            if echo "$GOOGLE_SERVICES_JSON" | grep -q '^{' ; then
-              echo "$GOOGLE_SERVICES_JSON" > app/google-services.json
-            else
-              echo "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
-            fi
-            echo "Successfully restored app/google-services.json from secret"
-          fi
-
-      - name: Restore Environment Configuration
-        env:
-          RAW_GEMINI_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: |
-          CLEAN_KEY=$(printf '%s' "$RAW_GEMINI_KEY" | tr -d '"' | tr -d "'" | tr -d '\r' | xargs || true)
-          if [ -n "$CLEAN_KEY" ]; then
-            printf 'GEMINI_API_KEY=%s\n' "$CLEAN_KEY" > .env
-          elif [ -f .env ]; then
-            echo ".env already present"
-          elif [ -f .env.example ]; then
-            cp .env.example .env
-          else
-            echo "GEMINI_API_KEY=" > .env
-          fi
-          echo "Restored .env for release build"
-
-      - name: Make gradlew executable
-        run: |
-          if [ ! -f ./gradlew ]; then
-            gradle wrapper --gradle-version 9.3.1
-          fi
-          chmod +x ./gradlew
-
-      - name: Build Debug APK
-        env:
-          JAVA_TOOL_OPTIONS: "-Djava.awt.headless=true"
-        run: |
-          if [ -n "$GITHUB_REF_NAME" ]; then
-            TAG_VERSION="${GITHUB_REF_NAME#v}"
-            TAG_VERSION="${TAG_VERSION#V}"
-            echo "Building APK for tag $GITHUB_REF_NAME -> Version $TAG_VERSION"
-            ./gradlew assembleDebug -PversionName="$TAG_VERSION" --no-daemon --stacktrace
-          else
-            ./gradlew assembleDebug --no-daemon --stacktrace
-          fi
-
-      - name: Upload APK to GitHub Release
-        uses: softprops/action-gh-release@v3
-        if: startsWith(github.ref, 'refs/tags/')
+          grep -E 'Error: ' app/build/reports/lint-results-release.txt | cut -c1-260 | head -80 || true
+          grep -h '<failure ' app/build/test-results/testDebugUnitTest/*.xml | cut -c1-200 | head -25 || true
+  firebase:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
         with:
-          files: app/build/outputs/apk/debug/app-debug.apk
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          npm --prefix functions install --ignore-scripts
+          node -e "require('./functions/index.js')"
+          node --test functions/*.test.js
+      - run: |
+          npm install --no-save firebase-tools@14 @firebase/rules-unit-testing@5 firebase@12
+          npx firebase emulators:exec --only firestore --project demo-medpulse "node --test checks/firestore.test.mjs"
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [verify, firebase]
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build signed APK
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          AI_PROXY_URL: ${{ vars.AI_PROXY_URL }}
+          SIGNER_SHA256: ${{ vars.SIGNER_SHA256 }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+(\.[0-9]+){1,3}$ ]]
+          : "${RELEASE_KEYSTORE_BASE64:?}" "${STORE_PASSWORD:?}" "${KEY_PASSWORD:?}" "${SIGNER_SHA256:?}"
+          umask 077
+          export KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$KEYSTORE_PATH"' EXIT
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          unset RELEASE_KEYSTORE_BASE64
+          export APP_VERSION_NAME="${GITHUB_REF_NAME#v}" APP_VERSION_CODE="$((10000 + GITHUB_RUN_NUMBER))"
+          bash gradlew assembleRelease --no-daemon --no-configuration-cache
+          cp app/build/outputs/apk/release/app-release.apk MedPulse.apk
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify --print-certs MedPulse.apk > "$RUNNER_TEMP/signer.txt"
+          digest=$(awk '/Signer #1 certificate SHA-256 digest:/ {print $NF}' "$RUNNER_TEMP/signer.txt")
+          [[ "$digest" =~ ^[0-9a-f]{64}$ && "$digest" == "$SIGNER_SHA256" ]]
+          sha256sum MedPulse.apk > MedPulse.apk.sha256
+      - name: Publish verified APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" MedPulse.apk MedPulse.apk.sha256 --verify-tag --generate-notes

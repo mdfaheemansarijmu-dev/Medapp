@@ -193,13 +193,13 @@ class BatchNotificationSyncManager(
             _syncStatus.value = "Connected to $key"
         } else if (isNoticesConnected && anyPermDenied) {
             _isListening.value = true
-            _syncStatus.value = "Notices online. Batch items blocked: Add 'match /shared_batches/{batchKey}/{document=**} { allow read, write: if true; }' in Firebase Console"
+            _syncStatus.value = "Permission denied. Ask your administrator to check batch access."
         } else if (isNoticesConnected) {
             _isListening.value = true
             _syncStatus.value = "Notices online. Syncing batch items..."
         } else if (anyPermDenied) {
             _isListening.value = false
-            _syncStatus.value = "Permission Denied: Configure Firestore rules for 'shared_batches/{batchKey}/{document=**}' in Firebase Console"
+            _syncStatus.value = "Permission denied. Ask your administrator to check batch access."
         } else if (isAssignmentsConnected || isAssessmentsConnected || isCompletedTopicsConnected || isTimetableConnected) {
             _isListening.value = true
             _syncStatus.value = "Connected to $key (Partial)"
@@ -237,26 +237,13 @@ class BatchNotificationSyncManager(
     @Volatile private var isFirstCompletedTopicsSnapshot = true
     @Volatile private var isFirstTimetableSnapshot = true
 
-    init {
-        try {
-            FirebaseAuth.getInstance().addAuthStateListener { auth ->
-                val user = auth.currentUser
-                Log.d(TAG, "FirebaseAuth state changed: user=${user?.uid}")
-                if (user != null && currentBatchParams != null && !_isListening.value) {
-                    val p = currentBatchParams!!
-                    scope.launch {
-                        delay(600)
-                        startListeningToBatch(p.college, p.course, p.admissionYear, p.batch, p.customBatchCode)
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Could not register AuthStateListener: ${e.message}")
-        }
+    fun close() {
+        stopListening()
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
     private val localDeviceUid: String by lazy {
-        val prefs = application.getSharedPreferences("med_planner_batch_prefs", Application.MODE_PRIVATE)
+        val prefs = application.getSharedPreferences(com.example.AccountScope.storage("med_planner_batch_prefs"), Application.MODE_PRIVATE)
         var id = prefs.getString("device_uid", null)
         if (id.isNullOrBlank()) {
             id = "device_" + java.util.UUID.randomUUID().toString().take(12)
@@ -265,17 +252,12 @@ class BatchNotificationSyncManager(
         id
     }
 
-    private suspend fun ensureAuthenticated(): String {
-        val auth = FirebaseAuth.getInstance()
-        val existing = auth.currentUser
-        if (existing != null) return existing.uid
-        return try {
-            val result = auth.signInAnonymously().await()
-            result.user?.uid ?: localDeviceUid
-        } catch (e: Exception) {
-            Log.w(TAG, "Anonymous auth fallback to device UID: ${e.message}")
-            localDeviceUid
-        }
+    private val ownerUid = com.example.AccountScope.uid()
+
+    private fun ensureAuthenticated(): String {
+        val user = FirebaseAuth.getInstance().currentUser
+        check(user != null && !user.isAnonymous && user.uid == ownerUid) { "Sign in to access your batch." }
+        return user.uid
     }
 
     fun startListeningToBatch(
@@ -299,7 +281,8 @@ class BatchNotificationSyncManager(
             try {
                 ensureAuthenticated()
             } catch (e: Exception) {
-                Log.w(TAG, "Pre-auth check: ${e.message}")
+                _syncStatus.value = "Sign in to access your batch."
+                return@launch
             }
             attachListeners(key, college, course, admissionYear, batch, customBatchCode)
         }
@@ -321,9 +304,11 @@ class BatchNotificationSyncManager(
                 .document(key)
                 .collection("notices")
                 .limit(50)
-                .addSnapshotListener { snapshots, error ->
+                .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshots, error ->
+                    if (ownerUid != com.example.AccountScope.uid() || currentBatchKey != key) return@addSnapshotListener
+                    if (snapshots?.metadata?.isFromCache == true || snapshots?.metadata?.hasPendingWrites() == true) return@addSnapshotListener
                     if (error != null) {
-                        Log.e(TAG, "Batch notices listener error: ${error.message}")
+                        android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
                         isNoticesConnected = false
                         lastNoticeError = error.message
                         updateAggregateStatus(key)
@@ -355,9 +340,11 @@ class BatchNotificationSyncManager(
                 .document(key)
                 .collection("assignments")
                 .limit(100)
-                .addSnapshotListener { snapshots, error ->
+                .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshots, error ->
+                    if (ownerUid != com.example.AccountScope.uid() || currentBatchKey != key) return@addSnapshotListener
+                    if (snapshots?.metadata?.isFromCache == true || snapshots?.metadata?.hasPendingWrites() == true) return@addSnapshotListener
                     if (error != null) {
-                        Log.e(TAG, "Batch assignments listener error: ${error.message}")
+                        android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
                         isAssignmentsConnected = false
                         lastAssignmentError = error.message
                         updateAggregateStatus(key)
@@ -402,7 +389,6 @@ class BatchNotificationSyncManager(
                                                 authorUid = asg.authorUid
                                             )
                                             val insertedId = repository.addAssignmentLocally(newAsg)
-                                            Log.d(TAG, "Inserted batch assignment: ${asg.title} (ID: $insertedId)")
 
                                             val isLocallyPosted = locallyPostedFirestoreIds.contains(asg.firestoreId) ||
                                                     (asg.authorUid.isNotBlank() && asg.authorUid == currentUserId)
@@ -430,7 +416,7 @@ class BatchNotificationSyncManager(
                                                         targetTime = asg.dueDate
                                                     )
                                                 } catch (e: Exception) {
-                                                    Log.e(TAG, "Notification show error", e)
+                                                    android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
                                                 }
 
                                                 // Schedule reminder alarm for classmates
@@ -446,7 +432,7 @@ class BatchNotificationSyncManager(
                                                         minutesBefore = 24 * 60
                                                     )
                                                 } catch (e: Exception) {
-                                                    Log.w(TAG, "Failed scheduling reminder alarm for shared assignment", e)
+                                                    android.util.Log.w("MedPulse", "BatchNotificationSyncManager operation failed")
                                                 }
                                             }
                                         } else {
@@ -465,7 +451,6 @@ class BatchNotificationSyncManager(
                                         if (localExisting != null) {
                                             repository.deleteAssignment(localExisting.id)
                                             AcademicNotificationManager.cancelByItemId(application, "asg_${localExisting.id}")
-                                            Log.d(TAG, "Removed deleted batch assignment: ${localExisting.title}")
                                         }
                                     }
                                 }
@@ -479,9 +464,11 @@ class BatchNotificationSyncManager(
                 .document(key)
                 .collection("assessments")
                 .limit(100)
-                .addSnapshotListener { snapshots, error ->
+                .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshots, error ->
+                    if (ownerUid != com.example.AccountScope.uid() || currentBatchKey != key) return@addSnapshotListener
+                    if (snapshots?.metadata?.isFromCache == true || snapshots?.metadata?.hasPendingWrites() == true) return@addSnapshotListener
                     if (error != null) {
-                        Log.e(TAG, "Batch assessments listener error: ${error.message}")
+                        android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
                         isAssessmentsConnected = false
                         lastAssessmentError = error.message
                         updateAggregateStatus(key)
@@ -525,7 +512,6 @@ class BatchNotificationSyncManager(
                                                 authorUid = asm.authorUid
                                             )
                                             val insertedId = repository.addAssessmentLocally(newAsm)
-                                            Log.d(TAG, "Inserted batch assessment: ${asm.title} (ID: $insertedId)")
 
                                             val isLocallyPosted = locallyPostedFirestoreIds.contains(asm.firestoreId) ||
                                                     (asm.authorUid.isNotBlank() && asm.authorUid == currentUserId)
@@ -553,7 +539,7 @@ class BatchNotificationSyncManager(
                                                         targetTime = asm.date
                                                     )
                                                 } catch (e: Exception) {
-                                                    Log.e(TAG, "Notification show error", e)
+                                                    android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
                                                 }
 
                                                 // Schedule reminder alarm for classmates
@@ -569,7 +555,7 @@ class BatchNotificationSyncManager(
                                                         minutesBefore = 24 * 60
                                                     )
                                                 } catch (e: Exception) {
-                                                    Log.w(TAG, "Failed scheduling reminder alarm for shared assessment", e)
+                                                    android.util.Log.w("MedPulse", "BatchNotificationSyncManager operation failed")
                                                 }
                                             }
                                         } else {
@@ -588,7 +574,6 @@ class BatchNotificationSyncManager(
                                         if (localExisting != null) {
                                             repository.deleteAssessment(localExisting.id)
                                             AcademicNotificationManager.cancelByItemId(application, "asm_${localExisting.id}")
-                                            Log.d(TAG, "Removed deleted batch assessment: ${localExisting.title}")
                                         }
                                     }
                                 }
@@ -602,9 +587,11 @@ class BatchNotificationSyncManager(
                 .document(key)
                 .collection("completed_chapters")
                 .limit(150)
-                .addSnapshotListener { snapshots, error ->
+                .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshots, error ->
+                    if (ownerUid != com.example.AccountScope.uid() || currentBatchKey != key) return@addSnapshotListener
+                    if (snapshots?.metadata?.isFromCache == true || snapshots?.metadata?.hasPendingWrites() == true) return@addSnapshotListener
                     if (error != null) {
-                        Log.e(TAG, "Batch completed chapters listener error: ${error.message}")
+                        android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
                         isCompletedTopicsConnected = false
                         lastCompletedTopicsError = error.message
                         updateAggregateStatus(key)
@@ -646,7 +633,6 @@ class BatchNotificationSyncManager(
                                                 authorUid = topic.authorUid
                                             )
                                             val insertedId = repository.addCompletedTopicLocally(newTopic)
-                                            Log.d(TAG, "Inserted batch completed chapter: ${topic.topicTitle} (ID: $insertedId)")
 
                                             val isLocallyPosted = locallyPostedFirestoreIds.contains(topic.firestoreId) ||
                                                     (topic.authorUid.isNotBlank() && topic.authorUid == currentUserId)
@@ -675,7 +661,7 @@ class BatchNotificationSyncManager(
                                                         targetTime = topic.completionDate
                                                     )
                                                 } catch (e: Exception) {
-                                                    Log.e(TAG, "Notification show error", e)
+                                                    android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
                                                 }
                                             }
                                         } else {
@@ -708,9 +694,11 @@ class BatchNotificationSyncManager(
                 .document(key)
                 .collection("timetable")
                 .limit(150)
-                .addSnapshotListener { snapshots, error ->
+                .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshots, error ->
+                    if (ownerUid != com.example.AccountScope.uid() || currentBatchKey != key) return@addSnapshotListener
+                    if (snapshots?.metadata?.isFromCache == true || snapshots?.metadata?.hasPendingWrites() == true) return@addSnapshotListener
                     if (error != null) {
-                        Log.e(TAG, "Batch timetable listener error: ${error.message}")
+                        android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
                         isTimetableConnected = false
                         lastTimetableError = error.message
                         updateAggregateStatus(key)
@@ -765,7 +753,6 @@ class BatchNotificationSyncManager(
                                             authorUid = cls.authorUid
                                         )
                                         repository.addClassLocally(updatedClass)
-                                        Log.d(TAG, "Synced batch timetable class: ${cls.subject} P${cls.periodNumber}")
 
                                         val isLocallyPosted = locallyPostedFirestoreIds.contains(cls.firestoreId) ||
                                                 (cls.authorUid.isNotBlank() && cls.authorUid == currentUserId)
@@ -794,10 +781,10 @@ class BatchNotificationSyncManager(
                 }
 
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to register batch snapshot listeners", e)
+            android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
             _isListening.value = false
             val isPerm = e.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true
-            _syncStatus.value = if (isPerm) "Permission Denied: Configure Firestore rules in Firebase Console" else "Error: ${e.localizedMessage}"
+            _syncStatus.value = if (isPerm) "Permission denied. Ask your administrator to check batch access." else "Error: ${e.localizedMessage}"
             scheduleReconnect(college, course, admissionYear, batch, customBatchCode)
         }
     }
@@ -807,7 +794,6 @@ class BatchNotificationSyncManager(
         reconnectJob = scope.launch {
             delay(5000)
             if (!_isListening.value) {
-                Log.i(TAG, "Retrying batch sync connection...")
                 startListeningToBatch(college, course, admissionYear, batch, customBatchCode)
             }
         }
@@ -873,7 +859,7 @@ class BatchNotificationSyncManager(
                 urgent = doc.getBoolean("urgent") ?: false
             )
         } catch (e: Exception) {
-            Log.e(TAG, "Error parsing notice ${doc.id}", e)
+            android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
             null
         }
     }
@@ -896,7 +882,7 @@ class BatchNotificationSyncManager(
                 timestamp = doc.getLong("timestamp") ?: System.currentTimeMillis()
             )
         } catch (e: Exception) {
-            Log.e(TAG, "Error parsing batch assignment ${doc.id}", e)
+            android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
             null
         }
     }
@@ -918,7 +904,7 @@ class BatchNotificationSyncManager(
                 timestamp = doc.getLong("timestamp") ?: System.currentTimeMillis()
             )
         } catch (e: Exception) {
-            Log.e(TAG, "Error parsing batch assessment ${doc.id}", e)
+            android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
             null
         }
     }
@@ -940,7 +926,7 @@ class BatchNotificationSyncManager(
                 timestamp = doc.getLong("timestamp") ?: System.currentTimeMillis()
             )
         } catch (e: Exception) {
-            Log.e(TAG, "Error parsing batch completed topic ${doc.id}", e)
+            android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
             null
         }
     }
@@ -964,7 +950,7 @@ class BatchNotificationSyncManager(
                 timestamp = doc.getLong("timestamp") ?: System.currentTimeMillis()
             )
         } catch (e: Exception) {
-            Log.e(TAG, "Error parsing batch timetable class ${doc.id}", e)
+            android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
             null
         }
     }
@@ -1013,7 +999,7 @@ class BatchNotificationSyncManager(
                             type = alertType
                         )
                     } catch (e: Exception) {
-                        Log.e(TAG, "Failed to display system notification for shared notice", e)
+                        android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
                     }
                 }
             }
@@ -1055,7 +1041,6 @@ class BatchNotificationSyncManager(
             docRef.set(data).await()
             locallyPostedFirestoreIds.add(assignment.firestoreId)
             _syncStatus.value = "Synced with $key"
-            Log.i(TAG, "Shared assignment '${assignment.title}' to batch $key")
 
             // Confirmation alert for the author
             try {
@@ -1070,19 +1055,19 @@ class BatchNotificationSyncManager(
                     targetTime = assignment.dueDate
                 )
             } catch (e: Exception) {
-                Log.w(TAG, "Confirmation notification failed: ${e.message}")
+                android.util.Log.w("MedPulse", "BatchNotificationSyncManager operation failed")
             }
 
             Result.success(docRef.id)
         } catch (e: Exception) {
             val isPerm = e.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true
             val errorMsg = if (isPerm) {
-                "Firebase Permission Denied: Allow shared_batches read/write in Firebase Console"
+                "Permission denied. Ask your administrator to check batch access."
             } else {
                 e.localizedMessage ?: "Unknown network error"
             }
             _syncStatus.value = "Share failed: $errorMsg"
-            Log.e(TAG, "Error posting shared assignment", e)
+            android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
             Result.failure(Exception(errorMsg, e))
         }
     }
@@ -1121,7 +1106,6 @@ class BatchNotificationSyncManager(
             docRef.set(data).await()
             locallyPostedFirestoreIds.add(assessment.firestoreId)
             _syncStatus.value = "Synced with $key"
-            Log.i(TAG, "Shared assessment '${assessment.title}' to batch $key")
 
             // Confirmation alert for the author
             try {
@@ -1136,19 +1120,19 @@ class BatchNotificationSyncManager(
                     targetTime = assessment.date
                 )
             } catch (e: Exception) {
-                Log.w(TAG, "Confirmation notification failed: ${e.message}")
+                android.util.Log.w("MedPulse", "BatchNotificationSyncManager operation failed")
             }
 
             Result.success(docRef.id)
         } catch (e: Exception) {
             val isPerm = e.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true
             val errorMsg = if (isPerm) {
-                "Firebase Permission Denied: Allow shared_batches read/write in Firebase Console"
+                "Permission denied. Ask your administrator to check batch access."
             } else {
                 e.localizedMessage ?: "Unknown network error"
             }
             _syncStatus.value = "Share failed: $errorMsg"
-            Log.e(TAG, "Error posting shared assessment", e)
+            android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
             Result.failure(Exception(errorMsg, e))
         }
     }
@@ -1170,7 +1154,7 @@ class BatchNotificationSyncManager(
                 .delete()
                 .await()
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to delete shared assignment: ${e.message}")
+            android.util.Log.w("MedPulse", "BatchNotificationSyncManager operation failed")
         }
     }
 
@@ -1191,7 +1175,7 @@ class BatchNotificationSyncManager(
                 .delete()
                 .await()
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to delete shared assessment: ${e.message}")
+            android.util.Log.w("MedPulse", "BatchNotificationSyncManager operation failed")
         }
     }
 
@@ -1229,7 +1213,6 @@ class BatchNotificationSyncManager(
             docRef.set(data).await()
             locallyPostedFirestoreIds.add(topic.firestoreId)
             _syncStatus.value = "Synced with $key"
-            Log.i(TAG, "Shared completed chapter '${topic.topicTitle}' to batch $key")
 
             // Local alert confirmation
             try {
@@ -1244,15 +1227,15 @@ class BatchNotificationSyncManager(
                     targetTime = topic.completionDate
                 )
             } catch (e: Exception) {
-                Log.w(TAG, "Confirmation notification failed: ${e.message}")
+                android.util.Log.w("MedPulse", "BatchNotificationSyncManager operation failed")
             }
 
             Result.success(docRef.id)
         } catch (e: Exception) {
             val isPerm = e.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true
-            val errorMsg = if (isPerm) "Firebase Permission Denied: Allow shared_batches read/write in Firebase Console" else (e.localizedMessage ?: "Unknown network error")
+            val errorMsg = if (isPerm) "Permission denied. Ask your administrator to check batch access." else (e.localizedMessage ?: "Unknown network error")
             _syncStatus.value = "Share failed: $errorMsg"
-            Log.e(TAG, "Error posting shared completed topic", e)
+            android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
             Result.failure(Exception(errorMsg, e))
         }
     }
@@ -1274,7 +1257,7 @@ class BatchNotificationSyncManager(
                 .delete()
                 .await()
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to delete shared completed topic: ${e.message}")
+            android.util.Log.w("MedPulse", "BatchNotificationSyncManager operation failed")
         }
     }
 
@@ -1314,13 +1297,12 @@ class BatchNotificationSyncManager(
             docRef.set(data).await()
             locallyPostedFirestoreIds.add(cls.firestoreId)
             _syncStatus.value = "Synced with $key"
-            Log.i(TAG, "Shared timetable class '${cls.subject}' to batch $key")
             Result.success(docRef.id)
         } catch (e: Exception) {
             val isPerm = e.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true
-            val errorMsg = if (isPerm) "Firebase Permission Denied: Allow shared_batches read/write in Firebase Console" else (e.localizedMessage ?: "Unknown network error")
+            val errorMsg = if (isPerm) "Permission denied. Ask your administrator to check batch access." else (e.localizedMessage ?: "Unknown network error")
             _syncStatus.value = "Share failed: $errorMsg"
-            Log.e(TAG, "Error posting shared timetable class", e)
+            android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
             Result.failure(Exception(errorMsg, e))
         }
     }
@@ -1342,7 +1324,7 @@ class BatchNotificationSyncManager(
 
             // Delete previous timetable classes for this batch to ensure old/orphan periods from past routines do not linger
             try {
-                val oldSnap = timetableCol.get().await()
+                val oldSnap = timetableCol.get(com.google.firebase.firestore.Source.SERVER).await()
                 if (!oldSnap.isEmpty) {
                     val deleteBatch = db.batch()
                     for (doc in oldSnap.documents) {
@@ -1351,7 +1333,7 @@ class BatchNotificationSyncManager(
                     deleteBatch.commit().await()
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "Notice clearing previous timetable before posting new: ${e.message}")
+                android.util.Log.w("MedPulse", "BatchNotificationSyncManager operation failed")
             }
 
             val batchWriter = db.batch()
@@ -1378,10 +1360,9 @@ class BatchNotificationSyncManager(
             }
             batchWriter.commit().await()
             _syncStatus.value = "Synced full timetable with $key"
-            Log.i(TAG, "Shared ${classes.size} classes for batch $key")
             Result.success(classes.size)
         } catch (e: Exception) {
-            Log.e(TAG, "Error posting full timetable to batch", e)
+            android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
             Result.failure(e)
         }
     }
@@ -1403,7 +1384,7 @@ class BatchNotificationSyncManager(
                 .delete()
                 .await()
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to delete shared timetable class: ${e.message}")
+            android.util.Log.w("MedPulse", "BatchNotificationSyncManager operation failed")
         }
     }
 
@@ -1454,7 +1435,7 @@ class BatchNotificationSyncManager(
             val key = computeBatchKey(college, course, admissionYear, batch, customBatchCode)
             val sTrim = subject.trim()
             val tTrim = topicTitle.trim()
-            val snap = db.collection("shared_batches").document(key).collection("completed_chapters").limit(150).get().await()
+            val snap = db.collection("shared_batches").document(key).collection("completed_chapters").limit(150).get(com.google.firebase.firestore.Source.SERVER).await()
             val topics = snap.documents.mapNotNull { parseBatchCompletedTopic(it) }
             topics.firstOrNull {
                 com.example.util.ChapterSimilarityHelper.isSameOrSimilarSubject(it.subject, sTrim) &&
@@ -1534,19 +1515,19 @@ class BatchNotificationSyncManager(
                     type = alertType
                 )
             } catch (e: Exception) {
-                Log.w(TAG, "Confirmation notification failed: ${e.message}")
+                android.util.Log.w("MedPulse", "BatchNotificationSyncManager operation failed")
             }
 
             Result.success(docRef.id)
         } catch (e: Exception) {
             val isPerm = e.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true
             val errorMsg = if (isPerm) {
-                "Firebase Permission Denied: Allow shared_batches read/write in Firebase Console"
+                "Permission denied. Ask your administrator to check batch access."
             } else {
                 e.localizedMessage ?: "Unknown network error"
             }
             _syncStatus.value = "Broadcast failed: $errorMsg"
-            Log.e(TAG, "Error posting batch notice", e)
+            android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
             Result.failure(Exception(errorMsg, e))
         }
     }
@@ -1561,18 +1542,15 @@ class BatchNotificationSyncManager(
         return try {
             val key = computeBatchKey(college, course, admissionYear, batch, customBatchCode)
             ensureAuthenticated()
-            val pingDoc = db.collection("shared_batches")
-                .document(key)
-                .collection("_health")
-                .document("ping")
-            pingDoc.set(mapOf("ping" to System.currentTimeMillis(), "status" to "ok")).await()
+            db.collection("shared_batches").document(key).collection("notices")
+                .limit(1).get(com.google.firebase.firestore.Source.SERVER).await()
             _isListening.value = true
             _syncStatus.value = "Connected to $key"
-            Result.success("Success: Channel '$key' is online and write permissions verified!")
+            Result.success("Success: Channel '$key' is online and read access verified!")
         } catch (e: Exception) {
             val isPerm = e.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true
             val errorMsg = if (isPerm) {
-                "Firebase Permission Denied: Your Firestore rules are blocking writes. In Firebase Console, ensure rules allow read/write for 'shared_batches/{batchKey}/{document=**}', or enable Anonymous Authentication."
+                "Permission denied. Ask your administrator to check batch access."
             } else {
                 "Connection failed: ${e.localizedMessage ?: "Network error"}"
             }
@@ -1612,7 +1590,7 @@ class BatchNotificationSyncManager(
 
         // Test Notices Read
         try {
-            val res = db.collection("shared_batches").document(key).collection("notices").limit(1).get().await()
+            val res = db.collection("shared_batches").document(key).collection("notices").limit(1).get(com.google.firebase.firestore.Source.SERVER).await()
             noticesOk = true
             noticesMsg = "Accessible (${res.size()} notices)"
         } catch (e: Exception) {
@@ -1622,7 +1600,7 @@ class BatchNotificationSyncManager(
 
         // Test Assignments Read
         try {
-            val res = db.collection("shared_batches").document(key).collection("assignments").limit(1).get().await()
+            val res = db.collection("shared_batches").document(key).collection("assignments").limit(1).get(com.google.firebase.firestore.Source.SERVER).await()
             assignmentsOk = true
             assignmentsMsg = "Accessible (${res.size()} assignments)"
         } catch (e: Exception) {
@@ -1632,7 +1610,7 @@ class BatchNotificationSyncManager(
 
         // Test Assessments Read
         try {
-            val res = db.collection("shared_batches").document(key).collection("assessments").limit(1).get().await()
+            val res = db.collection("shared_batches").document(key).collection("assessments").limit(1).get(com.google.firebase.firestore.Source.SERVER).await()
             assessmentsOk = true
             assessmentsMsg = "Accessible (${res.size()} assessments)"
         } catch (e: Exception) {
@@ -1646,7 +1624,7 @@ class BatchNotificationSyncManager(
 
         val overall = when {
             noticesOk && assignmentsOk && assessmentsOk -> "All 3 batch subcollections (Notices, Assignments, Assessments) are accessible and communicating!"
-            anyRuleViolation -> "Firebase Firestore Rules are blocking subcollections! In Firebase Console, set rules to: match /shared_batches/{batchKey}/{document=**} { allow read, write: if true; }"
+            anyRuleViolation -> "Permission denied. Ask your administrator to check batch access."
             else -> "Network or connection error. Please verify device internet connectivity."
         }
 
@@ -1680,7 +1658,7 @@ class BatchNotificationSyncManager(
                 .document(key)
                 .collection("assignments")
                 .limit(250)
-                .get()
+                .get(com.google.firebase.firestore.Source.SERVER)
                 .await()
 
             val parsedAsgs = asgSnapshots.documents.mapNotNull { parseBatchAssignment(it) }
@@ -1713,7 +1691,7 @@ class BatchNotificationSyncManager(
                 .document(key)
                 .collection("assessments")
                 .limit(250)
-                .get()
+                .get(com.google.firebase.firestore.Source.SERVER)
                 .await()
 
             val parsedAsms = asmSnapshots.documents.mapNotNull { parseBatchAssessment(it) }
@@ -1745,7 +1723,7 @@ class BatchNotificationSyncManager(
                 .document(key)
                 .collection("completed_chapters")
                 .limit(250)
-                .get()
+                .get(com.google.firebase.firestore.Source.SERVER)
                 .await()
 
             val parsedTopics = topicSnapshots.documents.mapNotNull { parseBatchCompletedTopic(it) }
@@ -1778,7 +1756,7 @@ class BatchNotificationSyncManager(
                 .document(key)
                 .collection("timetable")
                 .limit(100)
-                .get()
+                .get(com.google.firebase.firestore.Source.SERVER)
                 .await()
 
             val batchClasses = timetableSnapshots.documents.mapNotNull { parseBatchTimetableClass(it) }
@@ -1825,7 +1803,7 @@ class BatchNotificationSyncManager(
                 .document(key)
                 .collection("notices")
                 .limit(50)
-                .get()
+                .get(com.google.firebase.firestore.Source.SERVER)
                 .await()
 
             val notices = noticeSnapshots.documents.mapNotNull { doc -> parseNotice(doc) }.sortedByDescending { it.timestamp }
@@ -1839,7 +1817,7 @@ class BatchNotificationSyncManager(
         } catch (e: Exception) {
             val isPerm = e.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true
             val errorMsg = if (isPerm) {
-                "Firebase Permission Denied: Allow shared_batches read/write in Firebase Console"
+                "Permission denied. Ask your administrator to check batch access."
             } else {
                 e.localizedMessage ?: "Network error during sync"
             }
