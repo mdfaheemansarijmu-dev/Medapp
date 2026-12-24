@@ -5,7 +5,7 @@ Keep distribution paused while completing this list. The pull request does not c
 ## 1. Protect existing students first
 
 - Pause the existing download page and debug release distribution. Preserve your private records of past versions and signing certificates.
-- Review deployed Firestore rules and usage now. If shared access is open, temporarily deny the shared paths while you provision verified memberships. Check for broader overlapping grants. Preserve unrelated production rules and collections.
+- Review deployed Firestore rules and usage now. If shared access is open, plan an approved cutover after provisioning and testing verified memberships. Do not change live rules during draft review. Check for broader overlapping grants. Preserve unrelated production rules and collections.
 - Rotate previously distributed Gemini developer keys. Review usage and billing. Retire trust in the old debug certificate in OAuth and API restrictions as part of the cutover. Coordinate this with student recovery so existing students retain a way to log in.
 - Never tell students to uninstall or clear storage until they have a verified recovery path. The old app can report success prematurely. Keep it installed on the original phone. Compare actual server records with the phone, including older attendance, exam dates, tasks and assignments past the old caps. Preserve missing records separately. Chats, local reminders, photos, drafts and guest data are outside the academic restore guarantee.
 - Test restoration on a separate device with the same account and the new signer. The package remains `com.example`. Changing the certificate prevents an ordinary in-place update. The new app deliberately ignores the old mixed-account database. No automatic transfer of offline-only legacy data is provided. If recovery is incomplete, stop the rollout and plan a verified export/import first.
@@ -32,9 +32,11 @@ On Windows, use PowerShell locally to copy the keystore for the secret field. Cl
 
 ## 3. Provision batch access
 
-In Firestore create one document per verified student at `batch_memberships/{batchKey}/members/{firebaseUid}`. Use the exact batch key from MedPulse sync diagnostics and the UID from Firebase Authentication. Verify identity against the roster. Set the string field `role` to `student`, `representative` or `admin`. A student reads the batch. The latter two roles can also publish, edit and delete shared records for that batch. Only trusted Console or Admin SDK operators manage roles. Remove membership when access ends.
+Assignments, assessments, exams, notices and class timetable are shared by the batch. Individual completion, study goals, attendance and personal plans remain private. A guest can join with no visible Google sign-in, using Firebase anonymous authentication in the background. All verified batch members can publish; authors can change their own entries, and trusted registered representatives/admins can moderate.
 
-After the emulator tests pass, compare the entire live ruleset with `firestore.rules`. Deploy to a test project first with `firebase deploy --only firestore:rules --project PROJECT_ID`. Verify the project ID before repeating on production. Older clients may show permission errors. Do not follow old prompts to enable public access.
+In an approved test project, enable Anonymous Authentication. For each batch, provision a high-entropy random invitation code (24–64 URL-safe characters) as a document ID at `batch_invites/{batchKey}/codes/{code}`. Set `active: true` and `validUntil` to a future Firestore timestamp. Distribute the code only to verified classmates. Do not use the public Custom Channel Code as an invitation. Expire or deactivate invitations when appropriate; remove existing membership separately when access ends. Registered representatives and admins must be assigned by trusted Console/Admin SDK operators at `batch_memberships/{batchKey}/members/{firebaseUid}`. Anonymous users cannot elevate roles or access private cloud records. Guest personal records remain local.
+
+After emulator tests pass, review actual live rules, verify recovery, and test the approved rollout in a separate Firebase project first. Verify two students (including a guest) can join, publish, and see the same assignment and timetable; verify personal completion and study goals remain separate and outsider access is denied. Existing clients may show permission errors after cutover; plan migration before changing production. Do not follow old prompts to enable public access.
 
 ## 4. Optional AI
 

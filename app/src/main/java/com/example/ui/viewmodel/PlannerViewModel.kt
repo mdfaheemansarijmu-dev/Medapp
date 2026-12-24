@@ -643,8 +643,27 @@ class PlannerViewModel(
                     )
                 }
             }
+        } else if (savedLoginMode == LoginMode.GUEST.name && isOnboardingCompletedLocally && savedCourseCode != null) {
+            // The guest's study data stays in the local guest database. A persisted
+            // anonymous UID is only used for shared batch membership.
+            val course = runCatching { MedicalCourse.valueOf(savedCourseCode) }.getOrNull()
+            if (course != null) {
+                _loginMode.value = LoginMode.GUEST
+                _selectedCourse.value = course
+                _isProfileCompleted.value = true
+                _authState.value = AuthState.AUTHENTICATED_PROFILE_COMPLETE
+                _currentScreen.value = Screen.Dashboard
+                viewModelScope.launch {
+                    repository.populateDefaultTimetableIfEmpty(course.code)
+                    generateSmartNotifications()
+                    scheduleTimetableClassNotifications()
+                    startBatchNotificationSync()
+                }
+            } else {
+                _authState.value = AuthState.UNAUTHENTICATED
+                _currentScreen.value = Screen.Welcome
+            }
         } else {
-            // Not authenticated
             _loginMode.value = LoginMode.UNDECIDED
             _authState.value = AuthState.UNAUTHENTICATED
             _currentScreen.value = Screen.Welcome
@@ -2482,7 +2501,7 @@ class PlannerViewModel(
     }
 
     fun retryAuthCheck() {
-        val currentUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+        val currentUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.takeUnless { it.isAnonymous }
         if (currentUser == null) {
             _authState.value = AuthState.UNAUTHENTICATED
             _currentScreen.value = Screen.Welcome
@@ -4189,6 +4208,20 @@ class PlannerViewModel(
         val btch = _studentBatch.value
         val customCode = _customBatchCode.value
         batchSyncManager.startListeningToBatch(col, crs, admYr, btch, customCode)
+    }
+
+    fun joinBatchWithCode(code: String, onComplete: (Boolean, String) -> Unit) {
+        val key = BatchNotificationSyncManager.computeBatchKey(
+            _studentCollege.value, _selectedCourse.value?.code ?: "MBBS",
+            _studentAdmissionYear.value, _studentBatch.value, _customBatchCode.value
+        )
+        viewModelScope.launch {
+            val result = batchSyncManager.joinWithInvite(key, code)
+            result.fold(onSuccess = {
+                startBatchNotificationSync()
+                onComplete(true, "Batch joined. Your personal study data remains private.")
+            }, onFailure = { onComplete(false, it.message ?: "Could not join batch.") })
+        }
     }
 
     fun stopBatchNotificationSync() {

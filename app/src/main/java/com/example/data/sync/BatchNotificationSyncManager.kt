@@ -254,10 +254,36 @@ class BatchNotificationSyncManager(
 
     private val ownerUid = com.example.AccountScope.uid()
 
+    // Anonymous auth is only for shared batch membership. AccountScope continues
+    // to isolate local guest storage and excludes anonymous users from private cloud backups.
     private fun ensureAuthenticated(): String {
         val user = FirebaseAuth.getInstance().currentUser
-        check(user != null && !user.isAnonymous && user.uid == ownerUid) { "Sign in to access your batch." }
+        check(user != null && ((ownerUid == null && user.isAnonymous) ||
+            (ownerUid != null && !user.isAnonymous && user.uid == ownerUid))) {
+            "Join your batch in Settings (no Google sign-in required)."
+        }
         return user.uid
+    }
+
+    private val joinMutex = kotlinx.coroutines.sync.Mutex()
+
+    suspend fun joinWithInvite(batchKey: String, inviteCode: String): Result<Unit> {
+        joinMutex.lock()
+        try {
+            val auth = FirebaseAuth.getInstance()
+            if (ownerUid == null && auth.currentUser == null) auth.signInAnonymously().await()
+            val uid = ensureAuthenticated()
+            val member = db.collection("batch_memberships").document(batchKey).collection("members").document(uid)
+            if (member.get(com.google.firebase.firestore.Source.SERVER).await().exists()) return Result.success(Unit)
+            val code = inviteCode.trim()
+            require(code.matches(Regex("[A-Za-z0-9_-]{24,64}"))) { "Enter the invitation code from your class administrator." }
+            member.set(mapOf("role" to "student", "joinCode" to code,
+                "joinedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp())).await()
+            return Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            return Result.failure(IllegalStateException("Could not join the batch. Check the code, internet connection and guest access setup."))
+        } finally { joinMutex.unlock() }
     }
 
     fun startListeningToBatch(
@@ -279,12 +305,16 @@ class BatchNotificationSyncManager(
 
         scope.launch {
             try {
-                ensureAuthenticated()
+                val uid = ensureAuthenticated()
+                val member = db.collection("batch_memberships").document(key).collection("members").document(uid)
+                    .get(com.google.firebase.firestore.Source.SERVER).await()
+                check(member.exists()) { "Join your batch once in Settings." }
+                if (currentBatchKey == key && FirebaseAuth.getInstance().currentUser?.uid == uid)
+                    attachListeners(key, college, course, admissionYear, batch, customBatchCode, uid)
             } catch (e: Exception) {
-                _syncStatus.value = "Sign in to access your batch."
-                return@launch
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _syncStatus.value = "Batch access required. Join with your class invitation code in Settings."
             }
-            attachListeners(key, college, course, admissionYear, batch, customBatchCode)
         }
     }
 
@@ -294,9 +324,10 @@ class BatchNotificationSyncManager(
         course: String,
         admissionYear: Int,
         batch: String,
-        customBatchCode: String? = null
+        customBatchCode: String? = null,
+        authUid: String
     ) {
-        if (currentBatchKey != key) return
+        if (currentBatchKey != key || FirebaseAuth.getInstance().currentUser?.uid != authUid) return
 
         try {
             // 1. Listen to batch notices (no composite order to avoid missing index errors)
@@ -305,7 +336,7 @@ class BatchNotificationSyncManager(
                 .collection("notices")
                 .limit(50)
                 .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshots, error ->
-                    if (ownerUid != com.example.AccountScope.uid() || currentBatchKey != key) return@addSnapshotListener
+                    if (ownerUid != com.example.AccountScope.uid() || currentBatchKey != key || FirebaseAuth.getInstance().currentUser?.uid != authUid) return@addSnapshotListener
                     if (snapshots?.metadata?.isFromCache == true || snapshots?.metadata?.hasPendingWrites() == true) return@addSnapshotListener
                     if (error != null) {
                         android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
@@ -341,7 +372,7 @@ class BatchNotificationSyncManager(
                 .collection("assignments")
                 .limit(100)
                 .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshots, error ->
-                    if (ownerUid != com.example.AccountScope.uid() || currentBatchKey != key) return@addSnapshotListener
+                    if (ownerUid != com.example.AccountScope.uid() || currentBatchKey != key || FirebaseAuth.getInstance().currentUser?.uid != authUid) return@addSnapshotListener
                     if (snapshots?.metadata?.isFromCache == true || snapshots?.metadata?.hasPendingWrites() == true) return@addSnapshotListener
                     if (error != null) {
                         android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
@@ -381,7 +412,7 @@ class BatchNotificationSyncManager(
                                                 title = asg.title,
                                                 dueDate = asg.dueDate,
                                                 priority = asg.priority,
-                                                status = asg.status,
+                                                status = "Pending",
                                                 type = asg.type,
                                                 notes = if (asg.notes.isNullOrBlank()) "Shared by ${asg.authorName}" else "${asg.notes} (Shared by ${asg.authorName})",
                                                 firestoreId = asg.firestoreId,
@@ -465,7 +496,7 @@ class BatchNotificationSyncManager(
                 .collection("assessments")
                 .limit(100)
                 .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshots, error ->
-                    if (ownerUid != com.example.AccountScope.uid() || currentBatchKey != key) return@addSnapshotListener
+                    if (ownerUid != com.example.AccountScope.uid() || currentBatchKey != key || FirebaseAuth.getInstance().currentUser?.uid != authUid) return@addSnapshotListener
                     if (snapshots?.metadata?.isFromCache == true || snapshots?.metadata?.hasPendingWrites() == true) return@addSnapshotListener
                     if (error != null) {
                         android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
@@ -505,7 +536,7 @@ class BatchNotificationSyncManager(
                                                 title = asm.title,
                                                 date = asm.date,
                                                 type = asm.type,
-                                                status = asm.status,
+                                                status = "Upcoming",
                                                 syllabus = asm.syllabus,
                                                 firestoreId = asm.firestoreId,
                                                 authorName = asm.authorName,
@@ -588,7 +619,7 @@ class BatchNotificationSyncManager(
                 .collection("completed_chapters")
                 .limit(150)
                 .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshots, error ->
-                    if (ownerUid != com.example.AccountScope.uid() || currentBatchKey != key) return@addSnapshotListener
+                    if (ownerUid != com.example.AccountScope.uid() || currentBatchKey != key || FirebaseAuth.getInstance().currentUser?.uid != authUid) return@addSnapshotListener
                     if (snapshots?.metadata?.isFromCache == true || snapshots?.metadata?.hasPendingWrites() == true) return@addSnapshotListener
                     if (error != null) {
                         android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
@@ -695,7 +726,7 @@ class BatchNotificationSyncManager(
                 .collection("timetable")
                 .limit(150)
                 .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshots, error ->
-                    if (ownerUid != com.example.AccountScope.uid() || currentBatchKey != key) return@addSnapshotListener
+                    if (ownerUid != com.example.AccountScope.uid() || currentBatchKey != key || FirebaseAuth.getInstance().currentUser?.uid != authUid) return@addSnapshotListener
                     if (snapshots?.metadata?.isFromCache == true || snapshots?.metadata?.hasPendingWrites() == true) return@addSnapshotListener
                     if (error != null) {
                         android.util.Log.e("MedPulse", "BatchNotificationSyncManager operation failed")
@@ -1031,7 +1062,7 @@ class BatchNotificationSyncManager(
                 "title" to assignment.title,
                 "dueDate" to assignment.dueDate,
                 "priority" to assignment.priority,
-                "status" to assignment.status,
+                "status" to "Pending",
                 "type" to assignment.type,
                 "notes" to (assignment.notes ?: ""),
                 "authorName" to authorName.ifBlank { "Classmate" },
@@ -1097,7 +1128,7 @@ class BatchNotificationSyncManager(
                 "title" to assessment.title,
                 "date" to assessment.date,
                 "type" to assessment.type,
-                "status" to assessment.status,
+                "status" to "Upcoming",
                 "syllabus" to (assessment.syllabus ?: ""),
                 "authorName" to authorName.ifBlank { "Classmate" },
                 "authorUid" to uid,
@@ -1322,21 +1353,15 @@ class BatchNotificationSyncManager(
             val uid = ensureAuthenticated()
             val timetableCol = db.collection("shared_batches").document(key).collection("timetable")
 
-            // Delete previous timetable classes for this batch to ensure old/orphan periods from past routines do not linger
-            try {
-                val oldSnap = timetableCol.get(com.google.firebase.firestore.Source.SERVER).await()
-                if (!oldSnap.isEmpty) {
-                    val deleteBatch = db.batch()
-                    for (doc in oldSnap.documents) {
-                        deleteBatch.delete(doc.reference)
-                    }
-                    deleteBatch.commit().await()
-                }
-            } catch (e: Exception) {
-                android.util.Log.w("MedPulse", "BatchNotificationSyncManager operation failed")
-            }
-
+            // Apply schedule changes atomically. Rules permit members to submit
+            // a new schedule and edit their own entries; a class representative can
+            // replace existing entries from classmates. A denied write cannot
+            // delete half the schedule or create duplicate fallback records.
+            val oldSnap = timetableCol.get(com.google.firebase.firestore.Source.SERVER).await()
+            val newIds = classes.map { it.firestoreId }.toSet()
+            check(newIds.size == classes.size && classes.all { it.firestoreId.isNotBlank() }) { "Invalid timetable entries." }
             val batchWriter = db.batch()
+            oldSnap.documents.filter { it.id !in newIds }.forEach { batchWriter.delete(it.reference) }
             for (cls in classes) {
                 val docRef = timetableCol.document(cls.firestoreId)
                 val data = hashMapOf(
@@ -1674,7 +1699,7 @@ class BatchNotificationSyncManager(
                         title = asg.title,
                         dueDate = asg.dueDate,
                         priority = asg.priority,
-                        status = asg.status,
+                        status = "Pending",
                         type = asg.type,
                         notes = if (asg.notes.isNullOrBlank()) "Shared by ${asg.authorName}" else "${asg.notes} (Shared by ${asg.authorName})",
                         firestoreId = asg.firestoreId,
@@ -1707,7 +1732,7 @@ class BatchNotificationSyncManager(
                         title = asm.title,
                         date = asm.date,
                         type = asm.type,
-                        status = asm.status,
+                        status = "Upcoming",
                         syllabus = asm.syllabus,
                         firestoreId = asm.firestoreId,
                         authorName = asm.authorName,

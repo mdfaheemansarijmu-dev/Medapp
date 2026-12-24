@@ -1,28 +1,95 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() {
-      return request.auth != null && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    function signedIn() { return request.auth != null; }
+    function registered() { return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'; }
+    function memberPath(batch) {
+      return /databases/$(database)/documents/batch_memberships/$(batch)/members/$(request.auth.uid);
     }
-    function hasRole(batch, roles) {
-      return signedIn() && get(/databases/$(database)/documents/batch_memberships/$(batch)/members/$(request.auth.uid)).data.role in roles;
+    function role(batch, allowed) {
+      return signedIn() && exists(memberPath(batch)) &&
+        get(memberPath(batch)).data.role in allowed &&
+        (registered() || get(memberPath(batch)).data.role == 'student');
+    }
+    function member(batch) { return role(batch, ['student', 'representative', 'admin']); }
+    function moderator(batch) { return role(batch, ['representative', 'admin']); }
+    function invitePath(batch, code) {
+      return /databases/$(database)/documents/batch_invites/$(batch)/codes/$(code);
+    }
+    function validInvite(batch, code) {
+      return code is string && code.matches('^[A-Za-z0-9_-]{24,64}$') &&
+        exists(invitePath(batch, code)) &&
+        get(invitePath(batch, code)).data.active == true &&
+        get(invitePath(batch, code)).data.validUntil is timestamp &&
+        get(invitePath(batch, code)).data.validUntil > request.time;
+    }
+    function txt(s, limit) { return s is string && s.size() <= limit; }
+    function nonempty(s, limit) { return txt(s, limit) && s.size() > 0; }
+    function common(d, batch) {
+      return d.batchKey == batch && d.authorUid == request.auth.uid &&
+        nonempty(d.authorName, 160) && d.timestamp is int && d.timestamp > 0;
+    }
+    function supported(kind) {
+      return kind in ['notices', 'assignments', 'assessments', 'completed_chapters', 'timetable'];
+    }
+    function validNotice(d, batch, id) {
+      return d.keys().hasOnly(['id','batchKey','title','message','authorName','authorUid','category','timestamp','urgent']) &&
+        d.id == id && common(d, batch) && nonempty(d.title, 300) &&
+        txt(d.message, 10000) && txt(d.category, 80) && d.urgent is bool;
+    }
+    function validAssignment(d,batch,id) {
+      return d.keys().hasOnly(['firestoreId','batchKey','courseCode','subject','title','dueDate','priority','status','type','notes','authorName','authorUid','timestamp']) &&
+        d.firestoreId == id && common(d,batch) && txt(d.courseCode, 80) &&
+        txt(d.subject, 200) && nonempty(d.title, 300) && d.dueDate is int &&
+        txt(d.priority, 80) && d.status == 'Pending' && txt(d.type, 80) && txt(d.notes, 10000);
+    }
+    function validAssessment(d,batch,id) {
+      return d.keys().hasOnly(['firestoreId','batchKey','courseCode','subject','title','date','type','status','syllabus','authorName','authorUid','timestamp']) &&
+        d.firestoreId == id && common(d,batch) && txt(d.courseCode,80) && txt(d.subject,200) &&
+        nonempty(d.title,300) && d.date is int && txt(d.type,80) &&
+        d.status == 'Upcoming' && txt(d.syllabus,10000);
+    }
+    function validChapter(d,batch,id) {
+      return d.keys().hasOnly(['firestoreId','batchKey','courseCode','academicYear','subject','topicTitle','completionDate','teacherName','notes','authorName','authorUid','timestamp']) &&
+        d.firestoreId == id && common(d,batch) && txt(d.courseCode,80) &&
+        txt(d.academicYear,80) && txt(d.subject,200) && nonempty(d.topicTitle,300) &&
+        d.completionDate is int && txt(d.teacherName,200) && txt(d.notes,10000);
+    }
+    function validClass(d,batch,id) {
+      return d.keys().hasOnly(['firestoreId','batchKey','courseCode','dayOfWeek','periodNumber','subject','startTime','endTime','room','teacherName','colorHex','authorName','authorUid','timestamp']) &&
+        d.firestoreId == id && common(d,batch) && txt(d.courseCode,80) &&
+        d.dayOfWeek is int && d.dayOfWeek >= 1 && d.dayOfWeek <= 7 &&
+        d.periodNumber is int && d.periodNumber >= 0 && d.periodNumber <= 50 &&
+        nonempty(d.subject,200) && txt(d.startTime,32) && txt(d.endTime,32) &&
+        txt(d.room,200) && txt(d.teacherName,200) && txt(d.colorHex,16);
+    }
+    function valid(kind,d,batch,id) {
+      return (kind == 'notices' && validNotice(d,batch,id)) ||
+        (kind == 'assignments' && validAssignment(d,batch,id)) ||
+        (kind == 'assessments' && validAssessment(d,batch,id)) ||
+        (kind == 'completed_chapters' && validChapter(d,batch,id)) ||
+        (kind == 'timetable' && validClass(d,batch,id));
     }
     match /users/{uid}/{path=**} {
-      allow read, write: if signedIn() && request.auth.uid == uid;
+      allow read, write: if registered() && request.auth.uid == uid;
     }
-    // Membership is provisioned only by trusted operators via Admin SDK or Console.
     match /batch_memberships/{batch}/members/{uid} {
       allow get: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn() && request.auth.uid == uid &&
+        request.resource.data.keys().hasOnly(['role','joinCode','joinedAt']) &&
+        request.resource.data.role == 'student' &&
+        request.resource.data.joinedAt == request.time &&
+        validInvite(batch,request.resource.data.joinCode);
     }
     match /shared_batches/{batch}/{kind}/{id} {
-      function supported() {
-        return kind in ['notices','assignments','assessments','completed_chapters','timetable'];
-      }
-      allow read: if supported() && hasRole(batch, ['student','representative','admin']);
-      allow write: if supported() && hasRole(batch, ['representative','admin']);
+      allow read: if supported(kind) && member(batch);
+      allow create: if supported(kind) && member(batch) && valid(kind,request.resource.data,batch,id);
+      allow update: if supported(kind) && member(batch) &&
+        (resource.data.authorUid == request.auth.uid || moderator(batch)) &&
+        valid(kind,request.resource.data,batch,id);
+      allow delete: if supported(kind) && member(batch) &&
+        (resource.data.authorUid == request.auth.uid || moderator(batch));
     }
-    match /gazetted_holidays/{path=**} {
-      allow read: if true;
-    }
+    match /gazetted_holidays/{path=**} { allow read: if true; }
   }
 }

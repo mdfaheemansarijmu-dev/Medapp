@@ -1495,6 +1495,10 @@ fun SettingsScreen(
             var editBatchCodeInput by remember { mutableStateOf(customBatchCode) }
             var connectionTestResult by remember { mutableStateOf<String?>(null) }
             var isTestingConnection by remember { mutableStateOf(false) }
+            var showJoinBatchDialog by remember { mutableStateOf(false) }
+            var batchInviteInput by remember { mutableStateOf("") }
+            var joiningBatch by remember { mutableStateOf(false) }
+            var batchJoinMessage by remember { mutableStateOf<String?>(null) }
 
             Card(
                 shape = RoundedCornerShape(20.dp),
@@ -1608,6 +1612,13 @@ fun SettingsScreen(
                             }
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(onClick = { batchInviteInput = ""; showJoinBatchDialog = true },
+                        modifier = Modifier.fillMaxWidth(), enabled = !joiningBatch) {
+                        Text(if (joiningBatch) "Joining batch…" else "Join batch with class invitation code")
+                    }
+                    batchJoinMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 
                     if (batchSyncStatus.contains("Permission Denied", ignoreCase = true) || connectionTestResult?.contains("Permission Denied", ignoreCase = true) == true) {
                         Spacer(modifier = Modifier.height(8.dp))
@@ -1745,6 +1756,33 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+
+            if (showJoinBatchDialog) {
+                AlertDialog(
+                    onDismissRequest = { if (!joiningBatch) showJoinBatchDialog = false },
+                    title = { Text("Join your class batch") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Use the one-time class invitation code. Guest students can join without Google sign-in. Only batch academic items are shared.")
+                            OutlinedTextField(value = batchInviteInput, onValueChange = { batchInviteInput = it.take(64) },
+                                label = { Text("Class invitation code") }, singleLine = true,
+                                modifier = Modifier.fillMaxWidth())
+                        }
+                    },
+                    confirmButton = {
+                        Button(enabled = !joiningBatch && batchInviteInput.trim().length in 24..64,
+                            onClick = {
+                                joiningBatch = true
+                                viewModel.joinBatchWithCode(batchInviteInput) { success, message ->
+                                    joiningBatch = false
+                                    batchJoinMessage = message
+                                    if (success) { batchInviteInput = ""; showJoinBatchDialog = false }
+                                }
+                            }) { Text("Join") }
+                    },
+                    dismissButton = { TextButton(enabled = !joiningBatch, onClick = { showJoinBatchDialog = false }) { Text("Cancel") } }
+                )
             }
 
             if (showEditCustomBatchDialog) {
