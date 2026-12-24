@@ -98,7 +98,7 @@ class MainActivity : ComponentActivity() {
         repository = PlannerRepository(database.plannerDao())
 
         // 2. Instantiate ViewModel using custom Factory
-        val factory = PlannerViewModelFactory(application, repository)
+        val factory = PlannerViewModelFactory(application, repository, database)
         viewModel = ViewModelProvider(this, factory)[PlannerViewModel::class.java]
 
         com.google.firebase.auth.FirebaseAuth.getInstance().addAuthStateListener(authListener)

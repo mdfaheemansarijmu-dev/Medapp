@@ -57,7 +57,8 @@ import java.util.concurrent.TimeUnit
 
 class PlannerViewModel(
     application: Application,
-    private val repository: PlannerRepository
+    private val repository: PlannerRepository,
+    private val recoveryDatabase: PlannerDatabase? = null
 ) : AndroidViewModel(application) {
 
     private val sessionUid = com.example.AccountScope.uid()
@@ -3358,6 +3359,30 @@ class PlannerViewModel(
 
     private val backupLock = kotlinx.coroutines.sync.Mutex()
 
+    fun recoverLegacyBackup(uri: Uri, done: (String) -> Unit) {
+        val uid = sessionUid
+        val db = recoveryDatabase
+        if (uid == null || db == null || uid != com.example.AccountScope.uid()) {
+            done("Sign in to the original Google account first.")
+            return
+        }
+        val connectivity = getApplication<Application>().getSystemService(android.net.ConnectivityManager::class.java)
+        fun safe() = uid == com.example.AccountScope.uid() && connectivity != null && connectivity.activeNetwork == null
+        if (!safe()) { done("Turn off Wi-Fi and mobile data before importing."); return }
+        viewModelScope.launch {
+            try {
+                backupLock.withLock {
+                    syncJob?.cancel()
+                    repository.stopCloudSync()
+                    batchSyncManager.stopListening()
+                    val result = com.example.data.local.LegacyRecovery.importBackup(getApplication<Application>(), db, uri, uid, ::safe)
+                    done("Recovered: ${result.inserted}; already present: ${result.alreadyPresent}; conflicts kept unchanged: ${result.conflicts}. No cloud upload performed.")
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { done("Recovery stopped; no partial import. "+ (e.message?.takeIf { it in listOf("Backup belongs to a different or ambiguous account.", "Unsupported backup version. Keep your original copy.", "Backup schema differs. Nothing imported.", "Backup integrity check failed.", "Account changed during recovery.") } ?: "Check the file, account and offline connection.")) }
+        }
+    }
+
     fun syncDataToFirebase() {
         if (sessionUid == null || sessionUid != com.example.AccountScope.uid()) return
         syncJob?.cancel()
@@ -4341,12 +4366,13 @@ enum class LoginMode {
 
 class PlannerViewModelFactory(
     private val application: Application,
-    private val repository: PlannerRepository
+    private val repository: PlannerRepository,
+    private val recoveryDatabase: PlannerDatabase? = null
 ) : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(PlannerViewModel::class.java)) {
             @Suppress("UNCHECKED_CAST")
-            return PlannerViewModel(application, repository) as T
+            return PlannerViewModel(application, repository, recoveryDatabase) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class")
     }

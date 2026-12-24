@@ -62,6 +62,23 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val coroutineScope = rememberCoroutineScope()
+    var showRecoveryConsent by remember { mutableStateOf(false) }
+    var recoveryBusy by remember { mutableStateOf(false) }
+    var recoveryResult by remember { mutableStateOf<String?>(null) }
+    val recoveryPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            recoveryBusy = true
+            viewModel.recoverLegacyBackup(uri) { message -> recoveryResult = message; recoveryBusy = false }
+        }
+    }
+    if (showRecoveryConsent) {
+        AlertDialog(onDismissRequest = { showRecoveryConsent = false },
+            title = { Text("Recover old local backup") },
+            text = { Text("Only continue if this backup was used solely by you. Sign in to its original account, turn off Wi-Fi and mobile data, and select verified-snapshot.sqlite. Existing records are preserved; conflicts are skipped. Keep the old phone and backup.") },
+            confirmButton = { TextButton(onClick = { showRecoveryConsent = false; recoveryPicker.launch(arrayOf("*/*")) }) { Text("This is my backup") } },
+            dismissButton = { TextButton(onClick = { showRecoveryConsent = false }) { Text("Cancel") } })
+    }
+    recoveryResult?.let { result -> AlertDialog(onDismissRequest = { recoveryResult = null }, title = { Text("Recovery result") }, text = { Text(result) }, confirmButton = { TextButton(onClick = { recoveryResult = null }) { Text("OK") } }) }
     var isBackingUp by remember { mutableStateOf(false) }
     var isRestoring by remember { mutableStateOf(false) }
 
@@ -635,6 +652,13 @@ fun SettingsScreen(
                 }
             }
 
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // Local recovery remains opt-in and offline; no live writes.
+            SettingsSectionHeader(title = "Local data recovery")
+            OutlinedButton(onClick = { showRecoveryConsent = true }, enabled = !recoveryBusy && (loginMode == LoginMode.GOOGLE || loginMode == LoginMode.FIREBASE), modifier = Modifier.fillMaxWidth()) {
+                Text(if (recoveryBusy) "Recovering locally…" else "Recover verified local backup")
+            }
             Spacer(modifier = Modifier.height(20.dp))
 
             // Cloud Synchronization Group
