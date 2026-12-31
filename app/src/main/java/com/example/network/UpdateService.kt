@@ -61,13 +61,12 @@ class UpdateServiceImpl : UpdateService {
             BuildConfig.VERSION_NAME
         }
 
-        Log.d(TAG, "Checking for updates from GitHub repo $owner/$repo (installed: $currentVersion)...")
 
         // 1. Primary: Fetch latest release from GitHub API
         val gitHubResult = GitHubUpdateClient.fetchLatestRelease(owner, repo)
         if (gitHubResult.isSuccess) {
             val release = gitHubResult.getOrNull()
-            if (release != null) {
+            if (release != null && release.apkDownloadUrl?.let { com.example.utils.DownloadManagerHelper.approvedRelease(it) } == true) {
                 val isNewer = GitHubUpdateClient.isUpdateAvailable(currentVersion, release.tagName)
                 val apkUrl = release.apkDownloadUrl ?: release.htmlUrl
                 val notes = if (release.body.isNotBlank()) {
@@ -89,17 +88,15 @@ class UpdateServiceImpl : UpdateService {
                 cacheUpdateInfo(sharedPrefs, config)
 
                 return@withContext if (isNewer) {
-                    Log.i(TAG, "New update available on GitHub: ${release.tagName} (installed: $currentVersion)")
                     AppUpdateResult.UpdateAvailable(config, isForce = false)
                 } else {
-                    Log.i(TAG, "MedPulse is up to date (${currentVersion} >= ${release.tagName})")
                     AppUpdateResult.UpToDate
                 }
             }
         }
 
         val failureError = gitHubResult.exceptionOrNull()?.message ?: "Unable to fetch releases from GitHub"
-        Log.w(TAG, "GitHub API check failed: $failureError")
+        android.util.Log.w("MedPulse", "UpdateService operation failed")
 
         // 2. Fallback: Check cached update info if available
         val cachedConfig = getCachedUpdateInfo(context)

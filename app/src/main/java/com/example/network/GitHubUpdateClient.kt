@@ -67,7 +67,6 @@ object GitHubUpdateClient {
             val cleanOwner = owner.trim().ifEmpty { DEFAULT_OWNER }
             val cleanRepo = repo.trim().ifEmpty { DEFAULT_REPO }
             val latestUrl = "https://api.github.com/repos/$cleanOwner/$cleanRepo/releases/latest"
-            Log.d(TAG, "Fetching latest release from: $latestUrl")
 
             val request = Request.Builder()
                 .url(latestUrl)
@@ -80,12 +79,10 @@ object GitHubUpdateClient {
 
             if (response.isSuccessful && !responseBody.isNullOrBlank()) {
                 val release = parseReleaseJson(responseBody)
-                Log.d(TAG, "Successfully fetched GitHub release: tag=${release.tagName}, apkUrl=${release.apkDownloadUrl}")
                 return@withContext Result.success(release)
             }
 
             // If /releases/latest returns 404 or fails, fall back to /releases list
-            Log.d(TAG, "Checking /releases endpoint for $cleanOwner/$cleanRepo (latest returned code ${response.code})")
             val listUrl = "https://api.github.com/repos/$cleanOwner/$cleanRepo/releases?per_page=10"
             val listRequest = Request.Builder()
                 .url(listUrl)
@@ -103,7 +100,6 @@ object GitHubUpdateClient {
                     val isDraft = obj.optBoolean("draft", false)
                     if (!isDraft) {
                         val release = parseReleaseJson(obj.toString())
-                        Log.d(TAG, "Successfully found published release in list: tag=${release.tagName}")
                         return@withContext Result.success(release)
                     }
                 }
@@ -114,10 +110,10 @@ object GitHubUpdateClient {
             } else {
                 "GitHub API returned HTTP ${response.code}: ${response.message}"
             }
-            Log.w(TAG, errorMsg)
+            android.util.Log.w("MedPulse", "GitHubUpdateClient operation failed")
             Result.failure(Exception(errorMsg))
         } catch (e: Exception) {
-            Log.e(TAG, "Error fetching latest GitHub release", e)
+            android.util.Log.e("MedPulse", "GitHubUpdateClient operation failed")
             Result.failure(e)
         }
     }

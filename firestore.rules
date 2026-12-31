@@ -1,27 +1,101 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // User personal cloud profile, backups, and sync
-    match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
-      match /{document=**} {
-        allow read, write: if request.auth != null && request.auth.uid == userId;
-      }
+    function signedIn() { return request.auth != null; }
+    function registered() { return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'; }
+    function memberPath(batch) {
+      return /databases/$(database)/documents/batch_memberships/$(batch)/members/$(request.auth.uid);
     }
-
-    // Real-time batch broadcasting: assignments, assessments, timetable, completed topics, notices
-    // Shared between students of the same college, course, year, and batch
-    match /shared_batches/{batchKey} {
-      allow read, write: if true;
-      match /{document=**} {
-        allow read, write: if true;
-      }
+    function role(batch, allowed) {
+      return signedIn() && exists(memberPath(batch)) &&
+        get(memberPath(batch)).data.role in allowed &&
+        (registered() || get(memberPath(batch)).data.role == 'student');
     }
-
-    // Reference data (gazetted holidays)
-    match /gazetted_holidays/{document=**} {
-      allow read: if true;
-      allow write: if false;
+    function member(batch) { return role(batch, ['student', 'representative', 'admin']); }
+    function moderator(batch) { return role(batch, ['representative', 'admin']); }
+    function invitePath(batch, code) {
+      return /databases/$(database)/documents/batch_invites/$(batch)/codes/$(code);
     }
+    function validInvite(batch, code) {
+      return code is string && code.matches('^[A-Za-z0-9_-]{24,64}$') &&
+        exists(invitePath(batch, code)) &&
+        get(invitePath(batch, code)).data.active == true &&
+        get(invitePath(batch, code)).data.validUntil is timestamp &&
+        get(invitePath(batch, code)).data.validUntil > request.time;
+    }
+    function txt(s, limit) { return s is string && s.size() <= limit; }
+    function nonempty(s, limit) { return txt(s, limit) && s.size() > 0; }
+    function common(d, batch) {
+      return d.batchKey == batch && d.authorUid == request.auth.uid &&
+        nonempty(d.authorName, 160) && d.timestamp is int && d.timestamp > 0;
+    }
+    // The owner requires verified classmates to collaboratively edit assignments and assessments.
+    function collaborative(kind) { return kind in ['assignments', 'assessments']; }
+    // Legacy shared records have no creatorUid; use the existing contributor at first migration.
+    function creator(d) { return d.get('creatorUid', d.authorUid); }
+    function supported(kind) {
+      return kind in ['notices', 'assignments', 'assessments', 'completed_chapters', 'timetable'];
+    }
+    function validNotice(d, batch, id) {
+      return d.keys().hasOnly(['id','batchKey','title','message','authorName','authorUid','category','timestamp','urgent']) &&
+        d.id == id && common(d, batch) && nonempty(d.title, 300) &&
+        txt(d.message, 10000) && txt(d.category, 80) && d.urgent is bool;
+    }
+    function validAssignment(d,batch,id) {
+      return d.keys().hasOnly(['firestoreId','batchKey','courseCode','subject','title','dueDate','priority','status','type','notes','authorName','authorUid','timestamp','creatorUid']) &&
+        d.firestoreId == id && common(d,batch) && txt(d.courseCode, 80) &&
+        txt(d.subject, 200) && nonempty(d.title, 300) && d.dueDate is int &&
+        txt(d.priority, 80) && d.status == 'Pending' && txt(d.type, 80) && txt(d.notes, 10000);
+    }
+    function validAssessment(d,batch,id) {
+      return d.keys().hasOnly(['firestoreId','batchKey','courseCode','subject','title','date','type','status','syllabus','authorName','authorUid','timestamp','creatorUid']) &&
+        d.firestoreId == id && common(d,batch) && txt(d.courseCode,80) && txt(d.subject,200) &&
+        nonempty(d.title,300) && d.date is int && txt(d.type,80) &&
+        d.status == 'Upcoming' && txt(d.syllabus,10000);
+    }
+    function validChapter(d,batch,id) {
+      return d.keys().hasOnly(['firestoreId','batchKey','courseCode','academicYear','subject','topicTitle','completionDate','teacherName','notes','authorName','authorUid','timestamp']) &&
+        d.firestoreId == id && common(d,batch) && txt(d.courseCode,80) &&
+        txt(d.academicYear,80) && txt(d.subject,200) && nonempty(d.topicTitle,300) &&
+        d.completionDate is int && txt(d.teacherName,200) && txt(d.notes,10000);
+    }
+    function validClass(d,batch,id) {
+      return d.keys().hasOnly(['firestoreId','batchKey','courseCode','dayOfWeek','periodNumber','subject','startTime','endTime','room','teacherName','colorHex','authorName','authorUid','timestamp']) &&
+        d.firestoreId == id && common(d,batch) && txt(d.courseCode,80) &&
+        d.dayOfWeek is int && d.dayOfWeek >= 1 && d.dayOfWeek <= 7 &&
+        d.periodNumber is int && d.periodNumber >= 0 && d.periodNumber <= 50 &&
+        nonempty(d.subject,200) && txt(d.startTime,32) && txt(d.endTime,32) &&
+        txt(d.room,200) && txt(d.teacherName,200) && txt(d.colorHex,16);
+    }
+    function valid(kind,d,batch,id) {
+      return (kind == 'notices' && validNotice(d,batch,id)) ||
+        (kind == 'assignments' && validAssignment(d,batch,id)) ||
+        (kind == 'assessments' && validAssessment(d,batch,id)) ||
+        (kind == 'completed_chapters' && validChapter(d,batch,id)) ||
+        (kind == 'timetable' && validClass(d,batch,id));
+    }
+    match /users/{uid}/{path=**} {
+      allow read, write: if registered() && request.auth.uid == uid;
+    }
+    match /batch_memberships/{batch}/members/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn() && request.auth.uid == uid &&
+        request.resource.data.keys().hasOnly(['role','joinCode','joinedAt']) &&
+        request.resource.data.role == 'student' &&
+        request.resource.data.joinedAt == request.time &&
+        validInvite(batch,request.resource.data.joinCode);
+    }
+    match /shared_batches/{batch}/{kind}/{id} {
+      allow read: if supported(kind) && member(batch);
+      allow create: if supported(kind) && member(batch) && valid(kind,request.resource.data,batch,id) &&
+        (!collaborative(kind) || request.resource.data.creatorUid == request.auth.uid);
+      allow update: if supported(kind) && member(batch) &&
+        (collaborative(kind) || resource.data.authorUid == request.auth.uid || moderator(batch)) &&
+        valid(kind,request.resource.data,batch,id) &&
+        (!collaborative(kind) || request.resource.data.creatorUid == creator(resource.data));
+      allow delete: if supported(kind) && member(batch) &&
+        ((collaborative(kind) ? creator(resource.data) : resource.data.authorUid) == request.auth.uid || moderator(batch));
+    }
+    match /gazetted_holidays/{path=**} { allow read: if true; }
   }
 }

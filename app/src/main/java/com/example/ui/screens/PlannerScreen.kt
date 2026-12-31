@@ -1635,29 +1635,29 @@ fun BatchSyncInfoDialog(
                     ) {
                         Column(modifier = Modifier.padding(10.dp)) {
                             Text(
-                                text = "Firebase Rule Setup Required",
+                                text = "Batch access required",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.error
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Your Firebase project is currently blocking Firestore writes to 'shared_batches'. To enable automatic sync for all classmates:\n1. Open Firebase Console > Firestore Database > Rules\n2. Add rule: allow read, write for 'shared_batches/{batchKey}/{document=**}'\n3. Or enable Anonymous Authentication in Firebase Console.",
+                                text = "Ask your class administrator to check your batch membership and publishing permissions.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             OutlinedButton(
                                 onClick = {
-                                    val rulesSnippet = "match /shared_batches/{batchKey}/{document=**} {\n  allow read, write: if true;\n}"
+                                    val rulesSnippet = "Please verify my MedPulse batch membership and permissions."
                                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    clipboard.setPrimaryClip(ClipData.newPlainText("Firestore Rule", rulesSnippet))
-                                    Toast.makeText(context, "Rule snippet copied to clipboard!", Toast.LENGTH_SHORT).show()
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("Access Request", rulesSnippet))
+                                    Toast.makeText(context, "Request copied.", Toast.LENGTH_SHORT).show()
                                 },
                                 shape = RoundedCornerShape(8.dp)
                             ) {
                                 Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Copy Firestore Rule Snippet", style = MaterialTheme.typography.labelSmall)
+                                Text("Copy Access Request", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }

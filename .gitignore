@@ -19,3 +19,12 @@ local.properties
 .env
 google-services.json.base64
 
+
+*.jks
+*.keystore
+*.base64
+firebase-debug*.log
+node_modules/
+.firebase/
+.env.*
+!.env.example
