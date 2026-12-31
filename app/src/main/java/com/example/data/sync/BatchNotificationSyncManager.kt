@@ -1069,7 +1069,18 @@ class BatchNotificationSyncManager(
                 "authorUid" to uid,
                 "timestamp" to System.currentTimeMillis()
             )
-            docRef.set(data).await()
+            // Keep original creator separate from the current contributing editor.
+            db.runTransaction { transaction ->
+                val previous = transaction.get(docRef)
+                val creatorUid = if (previous.exists()) {
+                    previous.getString("creatorUid") ?: previous.getString("authorUid")
+                    ?: throw IllegalStateException("Legacy item needs administrator review.")
+                } else uid
+                check(creatorUid.isNotBlank()) { "Legacy item needs administrator review." }
+                data["creatorUid"] = creatorUid
+                transaction.set(docRef, data)
+                null
+            }.await()
             locallyPostedFirestoreIds.add(assignment.firestoreId)
             _syncStatus.value = "Synced with $key"
 
@@ -1134,7 +1145,18 @@ class BatchNotificationSyncManager(
                 "authorUid" to uid,
                 "timestamp" to System.currentTimeMillis()
             )
-            docRef.set(data).await()
+            // Keep original creator separate from the current contributing editor.
+            db.runTransaction { transaction ->
+                val previous = transaction.get(docRef)
+                val creatorUid = if (previous.exists()) {
+                    previous.getString("creatorUid") ?: previous.getString("authorUid")
+                    ?: throw IllegalStateException("Legacy item needs administrator review.")
+                } else uid
+                check(creatorUid.isNotBlank()) { "Legacy item needs administrator review." }
+                data["creatorUid"] = creatorUid
+                transaction.set(docRef, data)
+                null
+            }.await()
             locallyPostedFirestoreIds.add(assessment.firestoreId)
             _syncStatus.value = "Synced with $key"
 
